@@ -1,4 +1,4 @@
-// Copyright (c) 2024-2025 Mikko Tanner. All rights reserved.
+// Copyright (c) 2024-2026 Mikko Tanner. All rights reserved.
 // License: MIT OR Apache-2.0
 
 use serde::{Deserialize, Serialize};
@@ -296,7 +296,7 @@ impl Display for SecondsSinceEpoch {
 ///
 /// This is a version of `SecondsSinceEpoch` with sub-second precision,
 /// with the inner value being a `f64` instead of a `u64`.
-#[derive(Debug, Clone, PartialOrd, Serialize, Deserialize)]
+#[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct TimeSinceEpoch(f64);
 
 impl TimeSinceEpoch {
@@ -383,6 +383,11 @@ impl DerefMut for TimeSinceEpoch {
 
 /* --------------------------------- */
 
+/**
+Ordering, equality and hashing all work on the IEEE 754 bit pattern
+(`f64::total_cmp` and `f64::to_bits`), so they agree with each other even
+for NaN and -0.0, as the `Ord`, `Eq` and `Hash` contracts require.
+*/
 impl Hash for TimeSinceEpoch {
     fn hash<H: Hasher>(&self, state: &mut H) {
         self.0.to_bits().hash(state);
@@ -391,13 +396,19 @@ impl Hash for TimeSinceEpoch {
 
 impl Ord for TimeSinceEpoch {
     fn cmp(&self, other: &Self) -> Ordering {
-        self.0.partial_cmp(&other.0).unwrap_or(Ordering::Equal)
+        self.0.total_cmp(&other.0)
+    }
+}
+
+impl PartialOrd for TimeSinceEpoch {
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
     }
 }
 
 impl PartialEq for TimeSinceEpoch {
     fn eq(&self, other: &Self) -> bool {
-        self.0 == other.0
+        self.0.to_bits() == other.0.to_bits()
     }
 }
 
@@ -740,7 +751,11 @@ pub fn days_in_month(year: u32, month: u32) -> u32 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use std::time::{Duration, SystemTime};
+    use std::{
+        collections::BTreeSet,
+        hash::{BuildHasher, RandomState},
+        time::{Duration, SystemTime},
+    };
 
     /// 2009-12-31 15:20:31 UTC
     const TEST_TIME: u64 = 1_262_272_831;
@@ -946,5 +961,37 @@ mod tests {
             #[rustfmt::skip]
             assert_eq!(days_in_month(*year, *month), *expected, "Mismatch for {}-{:02}", year, month);
         }
+    }
+
+    /// NaN can still be written in through `DerefMut`; ordering must stay total.
+    #[test]
+    fn test_tse_total_order() {
+        let mut nan: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        *nan = f64::NAN;
+        let one: TimeSinceEpoch = TimeSinceEpoch::from(1.0);
+        let two: TimeSinceEpoch = TimeSinceEpoch::from(2.0);
+        assert_eq!(nan, nan.clone(), "Eq must be reflexive, NaN included");
+        assert_eq!(one.partial_cmp(&nan), Some(one.cmp(&nan)));
+        assert_eq!(one.cmp(&nan), Ordering::Less);
+        assert_eq!(nan.cmp(&two), Ordering::Greater);
+
+        #[rustfmt::skip]
+        let mut v: Vec<TimeSinceEpoch> = (0..64)
+            .map(|i| if i % 3 == 0 { nan.clone() } else { TimeSinceEpoch::from((i * 7919 % 97) as f64) })
+            .collect();
+        v.sort();
+        assert!(v.windows(2).all(|w| w[0] <= w[1]), "Sort order broken: {v:?}");
+
+        let set: BTreeSet<TimeSinceEpoch> = [one, nan, two].into_iter().collect();
+        assert_eq!(set.len(), 3, "BTreeSet lost an element: {set:?}");
+    }
+
+    #[test]
+    fn test_tse_eq_hash_consistent() {
+        let hasher: RandomState = RandomState::new();
+        let pos: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        let mut neg: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        *neg = -0.0;
+        assert_eq!(pos == neg, hasher.hash_one(&pos) == hasher.hash_one(&neg));
     }
 }
