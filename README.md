@@ -177,7 +177,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
-- Unreleased
+- 0.3.4: Performance and robustness
     - `year_month_day_h_m_s` (and so `Display`) runs in constant time instead of looping over every year since 1970, and saturates instead of wrapping for dates past year `u32::MAX`
     - `TimeSinceEpoch` plus or minus a number adds the seconds directly instead of converting through `Duration`: faster, and without rounding to whole nanoseconds
 - 0.3.3: Correctness fixes
