@@ -36,7 +36,7 @@ const SECONDS_IN_HOUR: u32 = 3600;
 ///
 /// Please note that we discard sub-second precision when converting
 /// from `Instant` and `SystemTime`, hence these conversions are lossy.
-#[derive(Debug, Clone, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SecondsSinceEpoch(u64);
 
 impl SecondsSinceEpoch {
@@ -63,12 +63,12 @@ impl SecondsSinceEpoch {
 
     /// Represent this time instance as a `SystemTime`.
     pub fn as_systemtime(&self) -> SystemTime {
-        self.clone().into()
+        SystemTime::from(*self)
     }
 
     /// Represent this time instance as an `Instant`.
     pub fn as_instant(&self) -> Instant {
-        self.clone().into()
+        Instant::from(*self)
     }
 
     /// A simple wrapper around `seconds_since_epoch()`.
@@ -300,7 +300,7 @@ impl Display for SecondsSinceEpoch {
 ///
 /// Negative values and NaN are clamped to 0.0 on every path except
 /// `DerefMut`, which writes the raw value.
-#[derive(Debug, Clone, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
 #[serde(from = "RawTimeSinceEpoch")]
 pub struct TimeSinceEpoch(f64);
 
@@ -333,12 +333,12 @@ impl TimeSinceEpoch {
 
     /// Represent this time instance as a `SystemTime`.
     pub fn as_systemtime(&self) -> SystemTime {
-        self.clone().into()
+        SystemTime::from(*self)
     }
 
     /// Represent this time instance as an `Instant`.
     pub fn as_instant(&self) -> Instant {
-        self.clone().into()
+        Instant::from(*self)
     }
 
     /// A simple wrapper around `seconds_since_epoch_f64()`.
@@ -1046,14 +1046,15 @@ mod tests {
         *nan = f64::NAN;
         let one: TimeSinceEpoch = TimeSinceEpoch::from(1.0);
         let two: TimeSinceEpoch = TimeSinceEpoch::from(2.0);
-        assert_eq!(nan, nan.clone(), "Eq must be reflexive, NaN included");
+        let same: TimeSinceEpoch = nan;
+        assert_eq!(nan, same, "Eq must be reflexive, NaN included");
         assert_eq!(one.partial_cmp(&nan), Some(one.cmp(&nan)));
         assert_eq!(one.cmp(&nan), Ordering::Less);
         assert_eq!(nan.cmp(&two), Ordering::Greater);
 
         #[rustfmt::skip]
         let mut v: Vec<TimeSinceEpoch> = (0..64)
-            .map(|i| if i % 3 == 0 { nan.clone() } else { TimeSinceEpoch::from((i * 7919 % 97) as f64) })
+            .map(|i| if i % 3 == 0 { nan } else { TimeSinceEpoch::from((i * 7919 % 97) as f64) })
             .collect();
         v.sort();
         assert!(v.windows(2).all(|w| w[0] <= w[1]), "Sort order broken: {v:?}");
@@ -1068,7 +1069,7 @@ mod tests {
         let pos: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
         let mut neg: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
         *neg = -0.0;
-        assert_eq!(pos == neg, hasher.hash_one(&pos) == hasher.hash_one(&neg));
+        assert_eq!(pos == neg, hasher.hash_one(pos) == hasher.hash_one(neg));
     }
 
     #[test]
@@ -1119,8 +1120,8 @@ mod tests {
     #[test]
     fn test_tse_negative_operand() {
         let base: TimeSinceEpoch = TimeSinceEpoch::from(100.0);
-        assert_eq!(*(base.clone() + -10.0), 100.0);
-        assert_eq!(*(base.clone() - -10.0), 100.0);
+        assert_eq!(*(base + -10.0), 100.0);
+        assert_eq!(*(base - -10.0), 100.0);
         let mut tse: TimeSinceEpoch = base;
         tse += -10.0;
         assert_eq!(*tse, 100.0);
@@ -1188,10 +1189,10 @@ mod tests {
     #[test]
     fn test_sse_add_saturates() {
         let max: SecondsSinceEpoch = SecondsSinceEpoch::from(u64::MAX);
-        assert_eq!(*(max.clone() + Duration::from_secs(1)), u64::MAX);
-        assert_eq!(*(max.clone() + Duration::MAX), u64::MAX);
-        assert_eq!(*(max.clone() + 1u64), u64::MAX);
-        assert_eq!(*(max.clone() + 1i32), u64::MAX);
+        assert_eq!(*(max + Duration::from_secs(1)), u64::MAX);
+        assert_eq!(*(max + Duration::MAX), u64::MAX);
+        assert_eq!(*(max + 1u64), u64::MAX);
+        assert_eq!(*(max + 1i32), u64::MAX);
         let mut sse: SecondsSinceEpoch = max;
         sse += 1u32;
         assert_eq!(*sse, u64::MAX);
@@ -1200,9 +1201,9 @@ mod tests {
     #[test]
     fn test_add_non_finite_f64() {
         let sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME);
-        assert_eq!(*(sse.clone() + f64::NAN), TEST_TIME);
-        assert_eq!(*(sse.clone() + f64::INFINITY), u64::MAX);
-        assert_eq!(*(sse.clone() - f64::INFINITY), 0);
+        assert_eq!(*(sse + f64::NAN), TEST_TIME);
+        assert_eq!(*(sse + f64::INFINITY), u64::MAX);
+        assert_eq!(*(sse - f64::INFINITY), 0);
         assert_eq!(*(sse + 1.5f32), TEST_TIME + 1);
         let tse: TimeSinceEpoch = TimeSinceEpoch::from(TEST_TIME);
         assert_eq!(*(tse + f64::NAN), TEST_TIME as f64);
