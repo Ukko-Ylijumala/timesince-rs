@@ -296,8 +296,17 @@ impl Display for SecondsSinceEpoch {
 ///
 /// This is a version of `SecondsSinceEpoch` with sub-second precision,
 /// with the inner value being a `f64` instead of a `u64`.
+///
+/// Negative values and NaN are clamped to 0.0 on every path except
+/// `DerefMut`, which writes the raw value.
 #[derive(Debug, Clone, Serialize, Deserialize)]
+#[serde(from = "RawTimeSinceEpoch")]
 pub struct TimeSinceEpoch(f64);
+
+/// Wire shape of `TimeSinceEpoch`; deserializing through it applies the clamping.
+#[derive(Deserialize)]
+#[serde(rename = "TimeSinceEpoch")]
+struct RawTimeSinceEpoch(f64);
 
 impl TimeSinceEpoch {
     /// Create a new instance with the current time.
@@ -306,9 +315,9 @@ impl TimeSinceEpoch {
     }
 
     /// Create a new instance with the given time in seconds.
-    /// `T` can be any type that can be cast into a `f64`.
+    /// `T` can be any type that can be cast into a `f64`. Negative values become 0.0.
     pub fn new_from<T: Into<f64>>(secs: T) -> Self {
-        Self(secs.into())
+        Self::from(secs.into())
     }
 
     /// Get the value of this time instance. `*self` also works due to Deref.
@@ -428,10 +437,7 @@ impl Sub for TimeSinceEpoch {
     type Output = Self;
 
     fn sub(self, rhs: Self) -> Self {
-        Self(match rhs.0 {
-            v if self.0 <= v => 0.0,
-            v => self.0 - v,
-        })
+        Self(non_negative(self.0 - rhs.0))
     }
 }
 
@@ -447,10 +453,7 @@ impl Sub<Duration> for TimeSinceEpoch {
     type Output = Self;
 
     fn sub(self, rhs: Duration) -> Self {
-        Self(match rhs.as_secs_f64() {
-            v if self.0 <= v => 0.0,
-            v => self.0 - v,
-        })
+        Self(non_negative(self.0 - rhs.as_secs_f64()))
     }
 }
 
@@ -466,21 +469,20 @@ impl<T: IntoDuration> Sub<T> for TimeSinceEpoch {
     type Output = Self;
 
     fn sub(self, rhs: T) -> Self {
-        Self(match rhs.into_duration().as_secs_f64() {
-            v if self.0 <= v => 0.0,
-            v => self.0 - v,
-        })
+        Self(non_negative(self.0 - rhs.into_duration().as_secs_f64()))
     }
 }
 
 /* --------------------------------- */
 
+// Like `+` and `-` (via `IntoDuration`), the right-hand side is a duration:
+// negative values count as 0.
 impl<T> AddAssign<T> for TimeSinceEpoch
 where
     f64: From<T>,
 {
     fn add_assign(&mut self, rhs: T) {
-        self.0 += f64::from(rhs);
+        self.0 += non_negative(f64::from(rhs));
     }
 }
 
@@ -489,23 +491,23 @@ where
     f64: From<T>,
 {
     fn sub_assign(&mut self, rhs: T) {
-        self.0 = match f64::from(rhs) {
-            v if self.0 <= v => 0.0,
-            v => self.0 - v,
-        };
+        self.0 = non_negative(self.0 - non_negative(f64::from(rhs)));
     }
 }
 
 /* --------------------------------- */
 
 // Implement `From` for converting `f64` into `TimeSinceEpoch`.
-// Negative values are converted to 0.0.
+// Negative values, -0.0 and NaN are converted to 0.0.
 impl From<f64> for TimeSinceEpoch {
     fn from(v: f64) -> Self {
-        Self(match v {
-            v if v < 0.0 => 0.0,
-            v => v,
-        })
+        Self(non_negative(v))
+    }
+}
+
+impl From<RawTimeSinceEpoch> for TimeSinceEpoch {
+    fn from(v: RawTimeSinceEpoch) -> Self {
+        Self::from(v.0)
     }
 }
 
@@ -696,6 +698,12 @@ fn duration_from_secs_f64(secs: f64) -> Duration {
     }
 }
 
+/// Clamp to a valid `TimeSinceEpoch` value: negative, -0.0 and NaN become 0.0.
+#[inline]
+fn non_negative(secs: f64) -> f64 {
+    if secs > 0.0 { secs } else { 0.0 }
+}
+
 /* ######################################################################### */
 
 /// Get the year, month, day, hour, minute and second from seconds since
@@ -791,7 +799,7 @@ mod tests {
     fn test_new_from() {
         let seconds: u32 = TEST_TIME as u32;
         let sse_from: SecondsSinceEpoch = SecondsSinceEpoch::new_from(seconds);
-        assert_eq!(sse_from.get(), seconds.into());
+        assert_eq!(sse_from.get(), u64::from(seconds));
     }
 
     #[test]
@@ -1052,6 +1060,46 @@ mod tests {
         let before: SystemTime = EPOCH - Duration::from_secs(1);
         assert_eq!(*SecondsSinceEpoch::from(before), 0);
         assert_eq!(*TimeSinceEpoch::from(before), 0.0);
+    }
+
+    #[test]
+    fn test_tse_stays_non_negative() {
+        assert_eq!(*TimeSinceEpoch::new_from(-5i32), 0.0);
+        assert_eq!(*TimeSinceEpoch::new_from(-5.0), 0.0);
+        assert_eq!(*TimeSinceEpoch::from(f64::NAN), 0.0);
+        assert_eq!(TimeSinceEpoch::from(-0.0), TimeSinceEpoch::from(0.0));
+        let mut nan: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        *nan = f64::NAN;
+        assert_eq!(*(TimeSinceEpoch::from(1.0) - nan), 0.0);
+        let mut tse: TimeSinceEpoch = TimeSinceEpoch::from(1.0);
+        tse -= 10.0;
+        assert_eq!(*tse, 0.0);
+        tse += f64::NAN;
+        assert_eq!(*tse, 0.0);
+    }
+
+    /// `+`, `-`, `+=` and `-=` all treat a negative right-hand side as 0.
+    #[test]
+    fn test_tse_negative_operand() {
+        let base: TimeSinceEpoch = TimeSinceEpoch::from(100.0);
+        assert_eq!(*(base.clone() + -10.0), 100.0);
+        assert_eq!(*(base.clone() - -10.0), 100.0);
+        let mut tse: TimeSinceEpoch = base;
+        tse += -10.0;
+        assert_eq!(*tse, 100.0);
+        tse -= -10.0;
+        assert_eq!(*tse, 100.0);
+        tse -= 10i32;
+        assert_eq!(*tse, 90.0);
+    }
+
+    #[test]
+    fn test_tse_deserialize_clamps() {
+        let tse: TimeSinceEpoch = serde_json::from_str("-5.5").unwrap();
+        assert_eq!(*tse, 0.0);
+        let tse: TimeSinceEpoch = serde_json::from_str("1.5").unwrap();
+        assert_eq!(*tse, 1.5);
+        assert_eq!(serde_json::to_string(&tse).unwrap(), "1.5");
     }
 
     #[test]
