@@ -595,9 +595,18 @@ impl From<Instant> for TimeSinceEpoch {
 
 impl Display for TimeSinceEpoch {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
-        let (y, m, d, hour, min, sec) = year_month_day_h_m_s(self.0 as u64);
-        let fract: u32 = (self.0.fract() * 1_000.001) as u32; // 0.001 to round up
-        write!(f, "{y}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}", m, d, hour, min, sec, fract)
+        /*
+        Round to whole microseconds before truncating to milliseconds. That
+        absorbs the f64 representation error (~0.24 µs at present-day values),
+        so `.123` stored as `.1229999` still prints as `.123`, and a value a hair
+        below the next second carries into it instead of printing `.1000`.
+        */
+        let whole: f64 = self.0.trunc();
+        let micros: u32 = ((self.0 - whole) * 1e6).round() as u32; // 0..=1_000_000
+        let secs: u64 = whole as u64 + u64::from(micros / 1_000_000);
+        let (y, m, d, hour, min, sec) = year_month_day_h_m_s(secs);
+        let millis: u32 = micros % 1_000_000 / 1_000;
+        write!(f, "{y}-{:02}-{:02} {:02}:{:02}:{:02}.{:03}", m, d, hour, min, sec, millis)
     }
 }
 
@@ -907,6 +916,17 @@ mod tests {
         tse -= 0.998; // 0.0014
         let formatted: String = format!("{}", tse);
         assert_eq!(formatted, "2009-12-31 15:20:31.001");
+    }
+
+    #[test]
+    fn test_tse_display_carry() {
+        let base: f64 = TEST_TIME as f64;
+        // a hair below the next second carries into it instead of printing ".1000"
+        assert_eq!(TimeSinceEpoch::from(base + 0.9999997).to_string(), "2009-12-31 15:20:32.000");
+        assert_eq!(TimeSinceEpoch::from(base + 0.9996).to_string(), "2009-12-31 15:20:31.999");
+        // the carry ripples through every field: 2009-12-31 23:59:59.9999997
+        let eoy: TimeSinceEpoch = TimeSinceEpoch::from(1_262_303_999.9999997);
+        assert_eq!(eoy.to_string(), "2010-01-01 00:00:00.000");
     }
 
     #[test]
