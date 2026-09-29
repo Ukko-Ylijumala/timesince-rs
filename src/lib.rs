@@ -789,15 +789,7 @@ fn update_days_in_month(days: &mut u32, month: u32, year: u32) {
 /// Check if a given year is a leap year.
 #[inline]
 fn is_leap_year(year: u32) -> bool {
-    if year % 4 == 0 {
-        if year % 100 == 0 {
-            return year % 400 == 0;
-        } else {
-            return true;
-        }
-    } else {
-        return false;
-    };
+    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
 }
 
 /// Get the number of days in a month, taking leap years into account.
@@ -1013,6 +1005,7 @@ mod tests {
             (1604, 2, 29),
             (1632, 2, 29),
             (1776, 2, 29),
+            (1900, 2, 28),
             (1970, 1, 31),
             (1970, 2, 28),
             (1970, 3, 31),
@@ -1026,6 +1019,7 @@ mod tests {
             (1970, 11, 30),
             (1970, 12, 31),
             (1972, 2, 29),
+            (2000, 2, 29),
             (2015, 2, 28),
             (2016, 2, 29),
             (2019, 2, 28),
@@ -1034,6 +1028,7 @@ mod tests {
             (2024, 2, 29),
             (2027, 2, 28),
             (2028, 2, 29),
+            (2100, 2, 28),
             (2348, 2, 29),
             (2404, 2, 29),
         ];
