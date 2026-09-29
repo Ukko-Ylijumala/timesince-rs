@@ -248,9 +248,10 @@ impl From<f64> for SecondsSinceEpoch {
 /* --------------------------------- */
 
 // Implement `From` for converting `SecondsSinceEpoch` into `SystemTime`.
+// Saturates at the latest time the platform can represent.
 impl From<SecondsSinceEpoch> for SystemTime {
     fn from(v: SecondsSinceEpoch) -> SystemTime {
-        EPOCH + Duration::from_secs(*v)
+        saturating_offset(EPOCH, Duration::from_secs(*v), SystemTime::checked_add)
     }
 }
 
@@ -564,9 +565,10 @@ impl From<SecondsSinceEpoch> for TimeSinceEpoch {
 /* --------------------------------- */
 
 // Implement `From` for converting `TimeSinceEpoch` into `SystemTime`.
+// Saturates at the latest time the platform can represent.
 impl From<TimeSinceEpoch> for SystemTime {
     fn from(v: TimeSinceEpoch) -> SystemTime {
-        EPOCH + Duration::from_secs_f64(*v)
+        saturating_offset(EPOCH, duration_from_secs_f64(*v), SystemTime::checked_add)
     }
 }
 
@@ -702,6 +704,27 @@ fn duration_from_secs_f64(secs: f64) -> Duration {
 #[inline]
 fn non_negative(secs: f64) -> f64 {
     if secs > 0.0 { secs } else { 0.0 }
+}
+
+/**
+`op(base, offset)` for a checked `Instant` / `SystemTime` add or sub. When the
+platform can't represent the result, saturate at the furthest whole-second
+offset in that direction that it can.
+*/
+fn saturating_offset<T: Copy>(base: T, offset: Duration, op: fn(&T, Duration) -> Option<T>) -> T {
+    if let Some(t) = op(&base, offset) {
+        return t;
+    }
+    // binary search for the largest offset that fits; `lo` always does (0 is `base` itself)
+    let (mut lo, mut hi): (u64, u64) = (0, offset.as_secs());
+    while lo < hi {
+        let mid: u64 = lo + (hi - lo).div_ceil(2);
+        match op(&base, Duration::from_secs(mid)) {
+            Some(_) => lo = mid,
+            None => hi = mid - 1,
+        }
+    }
+    op(&base, Duration::from_secs(lo)).unwrap_or(base)
 }
 
 /* ######################################################################### */
@@ -1100,6 +1123,19 @@ mod tests {
         let tse: TimeSinceEpoch = serde_json::from_str("1.5").unwrap();
         assert_eq!(*tse, 1.5);
         assert_eq!(serde_json::to_string(&tse).unwrap(), "1.5");
+    }
+
+    #[test]
+    fn test_systemtime_saturates() {
+        let far: SystemTime = EPOCH + Duration::from_secs(1 << 38); // ~year 10680
+        let st: SystemTime = SecondsSinceEpoch::from(u64::MAX).as_systemtime();
+        assert!(st > far, "{st:?}");
+        assert!(st.checked_add(Duration::from_secs(1)).is_none(), "Not saturated: {st:?}");
+        let st: SystemTime = TimeSinceEpoch::from(f64::INFINITY).as_systemtime();
+        assert!(st.checked_add(Duration::from_secs(1)).is_none(), "Not saturated: {st:?}");
+        let mut neg: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        *neg = -5.0;
+        assert_eq!(neg.as_systemtime(), EPOCH);
     }
 
     #[test]
