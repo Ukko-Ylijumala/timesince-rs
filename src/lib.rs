@@ -56,9 +56,9 @@ impl SecondsSinceEpoch {
         self.0
     }
 
-    /// Duration elapsed since the creation of this instance.
+    /// Duration elapsed since this point in time; zero if it lies in the future.
     pub fn since(&self) -> Duration {
-        Duration::from_secs(seconds_since_epoch() - self.0)
+        Duration::from_secs(seconds_since_epoch().saturating_sub(self.0))
     }
 
     /// Represent this time instance as a `SystemTime`.
@@ -316,9 +316,9 @@ impl TimeSinceEpoch {
         self.0
     }
 
-    /// Duration elapsed since the creation of this instance.
+    /// Duration elapsed since this point in time; zero if it lies in the future.
     pub fn since(&self) -> Duration {
-        Duration::from_secs_f64(seconds_since_epoch_f64() - self.0)
+        duration_from_secs_f64(seconds_since_epoch_f64() - self.0)
     }
 
     /// Represent this time instance as a `SystemTime`.
@@ -676,6 +676,16 @@ fn seconds_since_epoch_f64() -> f64 {
     time_since_epoch().as_secs_f64()
 }
 
+/// Saturating `Duration::from_secs_f64()`: negative values and NaN become
+/// zero, values too large for a `Duration` become `Duration::MAX`.
+fn duration_from_secs_f64(secs: f64) -> Duration {
+    match Duration::try_from_secs_f64(secs) {
+        Ok(d) => d,
+        Err(_) if secs > 0.0 => Duration::MAX,
+        Err(_) => Duration::ZERO,
+    }
+}
+
 /* ######################################################################### */
 
 /// Get the year, month, day, hour, minute and second from seconds since
@@ -993,5 +1003,26 @@ mod tests {
         let mut neg: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
         *neg = -0.0;
         assert_eq!(pos == neg, hasher.hash_one(&pos) == hasher.hash_one(&neg));
+    }
+
+    #[test]
+    fn test_since_future_is_zero() {
+        let ahead: u64 = seconds_since_epoch() + 3600;
+        assert_eq!(SecondsSinceEpoch::from(ahead).since(), Duration::ZERO);
+        assert_eq!(SecondsSinceEpoch::from(u64::MAX).since(), Duration::ZERO);
+        assert_eq!(TimeSinceEpoch::from(ahead).since(), Duration::ZERO);
+        let mut nan: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
+        *nan = f64::NAN;
+        assert_eq!(nan.since(), Duration::ZERO);
+    }
+
+    #[test]
+    fn test_duration_from_secs_f64() {
+        assert_eq!(duration_from_secs_f64(1.5), Duration::from_millis(1500));
+        assert_eq!(duration_from_secs_f64(-1.0), Duration::ZERO);
+        assert_eq!(duration_from_secs_f64(f64::NAN), Duration::ZERO);
+        assert_eq!(duration_from_secs_f64(f64::NEG_INFINITY), Duration::ZERO);
+        assert_eq!(duration_from_secs_f64(f64::INFINITY), Duration::MAX);
+        assert_eq!(duration_from_secs_f64(1e300), Duration::MAX);
     }
 }
