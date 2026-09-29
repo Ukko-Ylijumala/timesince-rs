@@ -40,6 +40,14 @@ const EPOCH: SystemTime = SystemTime::UNIX_EPOCH;
 const SECONDS_IN_DAY: u64 = 86400;
 const SECONDS_IN_HOUR: u64 = 3600;
 
+/* Calendar arithmetic in `civil_from_days()` */
+/// Days from 0000-03-01, where the proleptic Gregorian eras start, to 1970-01-01.
+const DAYS_FROM_0000_03_01_TO_EPOCH: u64 = 719_468;
+/// Days in a 400-year Gregorian era.
+const DAYS_IN_ERA: u64 = 146_097;
+/// Last second (4294967295-12-31 23:59:59) whose year still fits in a `u32`.
+const MAX_CALENDAR_SECS: u64 = 135_536_014_634_284_799;
+
 /// A point in time as whole seconds since the UNIX epoch of
 /// 1970-01-01 00:00:00 UTC.
 ///
@@ -787,43 +795,35 @@ fn instant_since_epoch(t: Instant) -> Duration {
 
 /**
 Get the UTC year, month, day, hour, minute and second from seconds since the
-UNIX epoch. Takes leap years into account. The day count is held in a `u32`,
-so dates past roughly the year 11.76 million wrap around.
+UNIX epoch. Takes leap years into account. Times past the end of year
+`u32::MAX` saturate at 4294967295-12-31 23:59:59.
 */
 pub fn year_month_day_h_m_s(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
-    let days: u32 = (seconds / SECONDS_IN_DAY) as u32;
+    let seconds: u64 = seconds.min(MAX_CALENDAR_SECS);
+    let (year, month, day) = civil_from_days(seconds / SECONDS_IN_DAY);
     let leftover: u64 = seconds % SECONDS_IN_DAY;
     let hour: u32 = (leftover / SECONDS_IN_HOUR) as u32;
     let minute: u32 = (leftover % SECONDS_IN_HOUR / 60) as u32;
-
-    let mut year: u32 = 1970;
-    let mut days_left: u32 = days;
-    loop {
-        let days_in_year: u32 = if is_leap_year(year) { 366 } else { 365 };
-        if days_left < days_in_year {
-            break;
-        }
-        days_left -= days_in_year;
-        year += 1;
-    }
-
-    let mut month: u32 = 1;
-    let mut days_in_month: u32 = 31;
-    loop {
-        if days_left < days_in_month {
-            break;
-        }
-        days_left -= days_in_month;
-        month += 1;
-        update_days_in_month(&mut days_in_month, month, year);
-    }
-
-    (year, month, days_left + 1, hour, minute, (leftover % 60) as u32)
+    (year, month, day, hour, minute, (leftover % 60) as u32)
 }
 
-#[inline]
-fn update_days_in_month(days: &mut u32, month: u32, year: u32) {
-    *days = days_in_month(year, month);
+/**
+(year, month, day) of a day count since 1970-01-01, in constant time. This is
+Howard Hinnant's `civil_from_days()` (<https://howardhinnant.github.io/date_algorithms.html>)
+for non-negative days: it counts in 400-year eras of years that start on March 1st,
+which moves the leap day to the end of the year.
+*/
+fn civil_from_days(days: u64) -> (u32, u32, u32) {
+    let z: u64 = days + DAYS_FROM_0000_03_01_TO_EPOCH;
+    let era: u64 = z / DAYS_IN_ERA;
+    let doe: u64 = z % DAYS_IN_ERA; // day of era, [0, 146096]
+    let yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // year of era, [0, 399]
+    let doy: u64 = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of March-based year, [0, 365]
+    let mp: u64 = (5 * doy + 2) / 153; // March-based month, [0, 11]
+    let day: u32 = (doy - (153 * mp + 2) / 5 + 1) as u32;
+    let month: u32 = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
+    let year: u64 = era * 400 + yoe + u64::from(month <= 2);
+    (year as u32, month, day)
 }
 
 /// Check if a given year is a leap year.
@@ -1078,6 +1078,31 @@ mod tests {
             #[rustfmt::skip]
             assert_eq!(days_in_month(*year, *month), *expected, "Mismatch for {}-{:02}", year, month);
         }
+    }
+
+    /// Walk the calendar a day at a time from 1970-01-01 (to year ~10183) as an oracle.
+    #[test]
+    fn test_civil_from_days_walk() {
+        let (mut y, mut m, mut d): (u32, u32, u32) = (1970, 1, 1);
+        for days in 0..3_000_000u64 {
+            assert_eq!(civil_from_days(days), (y, m, d), "Mismatch at day {days}");
+            d += 1;
+            if d > days_in_month(y, m) {
+                (m, d) = (m + 1, 1);
+                if m > 12 {
+                    (y, m) = (y + 1, 1);
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn test_year_month_day_h_m_s_saturates() {
+        let last: (u32, u32, u32, u32, u32, u32) = (u32::MAX, 12, 31, 23, 59, 59);
+        assert_eq!(year_month_day_h_m_s(MAX_CALENDAR_SECS), last);
+        assert_eq!(year_month_day_h_m_s(MAX_CALENDAR_SECS + 1), last);
+        assert_eq!(year_month_day_h_m_s(u64::MAX), last);
+        assert_eq!(SecondsSinceEpoch::from(u64::MAX).to_string(), "4294967295-12-31 23:59:59");
     }
 
     /// NaN can still be written in through `DerefMut`; ordering must stay total.

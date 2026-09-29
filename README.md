@@ -152,7 +152,7 @@ println!("{}", tse); // Outputs: "2009-12-31 15:20:31.123"
 ## Limitations
 
 - No timezone support (UTC only)
-- Calendar conversion (`year_month_day_h_m_s`, `Display`) wraps around past roughly the year 11.76 million
+- Calendar conversion (`year_month_day_h_m_s`, `Display`) saturates at the end of year 4294967295 (`u32::MAX`)
 - No date string parsing
 - Some conversions (e.g., from `Instant` and `SystemTime`) are lossy
 - `Instant` conversions go through the current wall clock, so they shift if the system clock is adjusted
@@ -177,6 +177,8 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- Unreleased
+    - `year_month_day_h_m_s` (and so `Display`) runs in constant time instead of looping over every year since 1970, and saturates instead of wrapping for dates past year `u32::MAX`
 - 0.3.3: Correctness fixes
     - Fix `TimeSinceEpoch` ordering, equality and hashing disagreeing (NaN broke sorting and `BTreeSet`s)
     - Fix panics in `since()`, arithmetic, and `SystemTime` / `Instant` conversions; these now saturate
