@@ -177,7 +177,7 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
-- Unreleased
+- 0.3.3: Correctness fixes
     - Fix `TimeSinceEpoch` ordering, equality and hashing disagreeing (NaN broke sorting and `BTreeSet`s)
     - Fix panics in `since()`, arithmetic, and `SystemTime` / `Instant` conversions; these now saturate
     - Fix `TimeSinceEpoch` display printing a four-digit fraction just below a whole second
