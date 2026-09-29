@@ -38,7 +38,7 @@ use std::{
 /// The UNIX epoch of 1970-01-01 00:00:00 UTC.
 const EPOCH: SystemTime = SystemTime::UNIX_EPOCH;
 const SECONDS_IN_DAY: u64 = 86400;
-const SECONDS_IN_HOUR: u32 = 3600;
+const SECONDS_IN_HOUR: u64 = 3600;
 
 /// A point in time as whole seconds since the UNIX epoch of
 /// 1970-01-01 00:00:00 UTC.
@@ -115,7 +115,7 @@ impl SecondsSinceEpoch {
     /// `SecondsSinceEpoch` at the start of the current hour.
     pub fn this_hour() -> Self {
         let now: u64 = seconds_since_epoch();
-        Self(now - (now % SECONDS_IN_HOUR as u64))
+        Self(now - (now % SECONDS_IN_HOUR))
     }
 }
 
@@ -390,7 +390,7 @@ impl TimeSinceEpoch {
     /// `TimeSinceEpoch` at the start of the current hour.
     pub fn this_hour() -> Self {
         let now: u64 = seconds_since_epoch();
-        let start_of_hour: u64 = now - (now % SECONDS_IN_HOUR as u64);
+        let start_of_hour: u64 = now - (now % SECONDS_IN_HOUR);
         Self(start_of_hour as f64)
     }
 }
@@ -792,9 +792,9 @@ so dates past roughly the year 11.76 million wrap around.
 */
 pub fn year_month_day_h_m_s(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
     let days: u32 = (seconds / SECONDS_IN_DAY) as u32;
-    let leftover: u32 = (seconds % SECONDS_IN_DAY) as u32;
-    let hour: u32 = leftover / SECONDS_IN_HOUR;
-    let minute: u32 = (leftover % SECONDS_IN_HOUR) / 60;
+    let leftover: u64 = seconds % SECONDS_IN_DAY;
+    let hour: u32 = (leftover / SECONDS_IN_HOUR) as u32;
+    let minute: u32 = (leftover % SECONDS_IN_HOUR / 60) as u32;
 
     let mut year: u32 = 1970;
     let mut days_left: u32 = days;
@@ -818,7 +818,7 @@ pub fn year_month_day_h_m_s(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
         update_days_in_month(&mut days_in_month, month, year);
     }
 
-    (year, month, days_left + 1, hour, minute, leftover % 60)
+    (year, month, days_left + 1, hour, minute, (leftover % 60) as u32)
 }
 
 #[inline]
@@ -915,15 +915,15 @@ mod tests {
     #[test]
     fn test_add_u32() {
         let sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME as u32);
-        let new_time: SecondsSinceEpoch = sse + SECONDS_IN_HOUR;
-        assert_eq!(*new_time, TEST_TIME + SECONDS_IN_HOUR as u64);
+        let new_time: SecondsSinceEpoch = sse + SECONDS_IN_HOUR as u32;
+        assert_eq!(*new_time, TEST_TIME + SECONDS_IN_HOUR);
     }
 
     #[test]
     fn test_sub_u32() {
         let sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME as u32);
-        let new_time: SecondsSinceEpoch = sse - SECONDS_IN_HOUR;
-        assert_eq!(*new_time, TEST_TIME - SECONDS_IN_HOUR as u64);
+        let new_time: SecondsSinceEpoch = sse - SECONDS_IN_HOUR as u32;
+        assert_eq!(*new_time, TEST_TIME - SECONDS_IN_HOUR);
     }
 
     #[test]
@@ -944,7 +944,7 @@ mod tests {
     fn test_add_assign_u16() {
         let mut sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME);
         sse += SECONDS_IN_HOUR as u16;
-        assert_eq!(*sse, TEST_TIME + SECONDS_IN_HOUR as u64);
+        assert_eq!(*sse, TEST_TIME + SECONDS_IN_HOUR);
     }
 
     #[test]
@@ -959,7 +959,7 @@ mod tests {
         let today: SecondsSinceEpoch = SecondsSinceEpoch::today();
         let now: u64 = seconds_since_epoch();
         let (_, _, _, h, m, s) = year_month_day_h_m_s(now);
-        let expected: u64 = now - (h * SECONDS_IN_HOUR + m * 60 + s) as u64;
+        let expected: u64 = now - (u64::from(h) * SECONDS_IN_HOUR + u64::from(m * 60 + s));
         assert_eq!(
             *today,
             expected,
