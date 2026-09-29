@@ -141,7 +141,7 @@ impl Add<Duration> for SecondsSinceEpoch {
     type Output = Self;
 
     fn add(self, rhs: Duration) -> Self {
-        Self(self.0 + rhs.as_secs())
+        Self(self.0.saturating_add(rhs.as_secs()))
     }
 }
 
@@ -157,7 +157,7 @@ impl<T: IntoDuration> Add<T> for SecondsSinceEpoch {
     type Output = Self;
 
     fn add(self, rhs: T) -> Self {
-        Self(self.0 + rhs.into_duration().as_secs())
+        Self(self.0.saturating_add(rhs.into_duration().as_secs()))
     }
 }
 
@@ -176,7 +176,7 @@ where
     u64: From<T>,
 {
     fn add_assign(&mut self, rhs: T) {
-        self.0 += u64::from(rhs);
+        self.0 = self.0.saturating_add(u64::from(rhs));
     }
 }
 
@@ -640,19 +640,13 @@ impl IntoDuration for i32 {
 
 impl IntoDuration for f64 {
     fn into_duration(self) -> Duration {
-        Duration::from_secs_f64(match self {
-            v if v < 0.0 => 0.0,
-            v => v,
-        })
+        duration_from_secs_f64(self)
     }
 }
 
 impl IntoDuration for f32 {
     fn into_duration(self) -> Duration {
-        Duration::from_secs_f32(match self {
-            v if v < 0.0 => 0.0,
-            v => v,
-        })
+        duration_from_secs_f64(self.into())
     }
 }
 
@@ -1024,5 +1018,28 @@ mod tests {
         assert_eq!(duration_from_secs_f64(f64::NEG_INFINITY), Duration::ZERO);
         assert_eq!(duration_from_secs_f64(f64::INFINITY), Duration::MAX);
         assert_eq!(duration_from_secs_f64(1e300), Duration::MAX);
+    }
+
+    #[test]
+    fn test_sse_add_saturates() {
+        let max: SecondsSinceEpoch = SecondsSinceEpoch::from(u64::MAX);
+        assert_eq!(*(max.clone() + Duration::from_secs(1)), u64::MAX);
+        assert_eq!(*(max.clone() + Duration::MAX), u64::MAX);
+        assert_eq!(*(max.clone() + 1u64), u64::MAX);
+        assert_eq!(*(max.clone() + 1i32), u64::MAX);
+        let mut sse: SecondsSinceEpoch = max;
+        sse += 1u32;
+        assert_eq!(*sse, u64::MAX);
+    }
+
+    #[test]
+    fn test_add_non_finite_f64() {
+        let sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME);
+        assert_eq!(*(sse.clone() + f64::NAN), TEST_TIME);
+        assert_eq!(*(sse.clone() + f64::INFINITY), u64::MAX);
+        assert_eq!(*(sse.clone() - f64::INFINITY), 0);
+        assert_eq!(*(sse + 1.5f32), TEST_TIME + 1);
+        let tse: TimeSinceEpoch = TimeSinceEpoch::from(TEST_TIME);
+        assert_eq!(*(tse + f64::NAN), TEST_TIME as f64);
     }
 }
