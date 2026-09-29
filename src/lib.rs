@@ -1,6 +1,31 @@
 // Copyright (c) 2024-2026 Mikko Tanner. All rights reserved.
 // License: MIT OR Apache-2.0
 
+/*!
+Compact timestamps counted from the UNIX epoch (1970-01-01 00:00:00 UTC).
+
+- [`SecondsSinceEpoch`]: whole seconds in a `u64`.
+- [`TimeSinceEpoch`]: sub-second precision in an `f64`.
+
+Both convert to and from `SystemTime`, `Instant` and plain numbers, and
+`Display` as `YYYY-MM-DD HH:MM:SS` (plus `.mmm` for `TimeSinceEpoch`).
+Negative input becomes the epoch, and arithmetic and conversions saturate
+at the representable range instead of overflowing or panicking.
+
+```
+use std::time::Duration;
+use timesince::{SecondsSinceEpoch, TimeSinceEpoch};
+
+let t = SecondsSinceEpoch::new_from(1_262_272_831u64);
+assert_eq!(t.to_string(), "2009-12-31 15:20:31");
+assert_eq!((t + Duration::from_secs(29)).to_string(), "2009-12-31 15:21:00");
+assert_eq!(*(t - Duration::MAX), 0);
+
+let precise = TimeSinceEpoch::new_from(1_262_272_831.123);
+assert_eq!(precise.to_string(), "2009-12-31 15:20:31.123");
+```
+*/
+
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
@@ -15,7 +40,7 @@ const EPOCH: SystemTime = SystemTime::UNIX_EPOCH;
 const SECONDS_IN_DAY: u64 = 86400;
 const SECONDS_IN_HOUR: u32 = 3600;
 
-/// A wrapper around the current time in seconds since the UNIX epoch of
+/// A point in time as whole seconds since the UNIX epoch of
 /// 1970-01-01 00:00:00 UTC.
 ///
 /// The main motivation for this struct is to halve the storage size needed
@@ -33,9 +58,13 @@ const SECONDS_IN_HOUR: u32 = 3600;
 /// - SSE <--  `i64`
 /// - SSE <--  `i32` (i32 only reaches until 2038)
 /// - SSE <--  `f64`
+/// - SSE  --> `TimeSinceEpoch`
 ///
 /// Please note that we discard sub-second precision when converting
 /// from `Instant` and `SystemTime`, hence these conversions are lossy.
+/// Negative input (including pre-1970 `SystemTime`s) becomes 0, arithmetic
+/// saturates at 0 and `u64::MAX`, and conversions to `SystemTime` and
+/// `Instant` saturate at what the platform can represent.
 #[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 pub struct SecondsSinceEpoch(u64);
 
@@ -66,17 +95,18 @@ impl SecondsSinceEpoch {
         SystemTime::from(*self)
     }
 
-    /// Represent this time instance as an `Instant`.
+    /// Represent this time instance as an `Instant`, mapped through the current
+    /// wall clock (so the result moves if the system clock is adjusted).
     pub fn as_instant(&self) -> Instant {
         Instant::from(*self)
     }
 
-    /// A simple wrapper around `seconds_since_epoch()`.
+    /// The current time in whole seconds since the UNIX epoch, as a plain `u64`.
     pub fn now() -> u64 {
         seconds_since_epoch()
     }
 
-    /// `SecondsSinceEpoch` as of 00:00:00 today
+    /// `SecondsSinceEpoch` as of 00:00:00 UTC today.
     pub fn today() -> Self {
         let now: u64 = seconds_since_epoch();
         Self(now - (now % SECONDS_IN_DAY))
@@ -91,6 +121,7 @@ impl SecondsSinceEpoch {
 
 /* --------------------------------- */
 
+/// Same as `new()`: the current time, not the epoch.
 impl Default for SecondsSinceEpoch {
     fn default() -> Self {
         Self::new()
@@ -283,6 +314,7 @@ impl From<Instant> for SecondsSinceEpoch {
 
 /* --------------------------------- */
 
+/// Formats as `YYYY-MM-DD HH:MM:SS` (UTC).
 impl Display for SecondsSinceEpoch {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         let (y, m, d, hour, min, sec) = year_month_day_h_m_s(self.0);
@@ -292,11 +324,12 @@ impl Display for SecondsSinceEpoch {
 
 /* ######################################################################### */
 
-/// A wrapper around the current time in seconds since the UNIX epoch of
+/// A point in time as seconds since the UNIX epoch of
 /// 1970-01-01 00:00:00 UTC.
 ///
 /// This is a version of `SecondsSinceEpoch` with sub-second precision,
-/// with the inner value being a `f64` instead of a `u64`.
+/// with the inner value being a `f64` instead of a `u64`. At present-day
+/// values the `f64` resolves about 0.24 µs.
 ///
 /// Negative values and NaN are clamped to 0.0 on every path except
 /// `DerefMut`, which writes the raw value.
@@ -336,17 +369,18 @@ impl TimeSinceEpoch {
         SystemTime::from(*self)
     }
 
-    /// Represent this time instance as an `Instant`.
+    /// Represent this time instance as an `Instant`, mapped through the current
+    /// wall clock (so the result moves if the system clock is adjusted).
     pub fn as_instant(&self) -> Instant {
         Instant::from(*self)
     }
 
-    /// A simple wrapper around `seconds_since_epoch_f64()`.
+    /// The current time in seconds since the UNIX epoch, as a plain `f64`.
     pub fn now() -> f64 {
         seconds_since_epoch_f64()
     }
 
-    /// `TimeSinceEpoch` as of 00:00:00 today
+    /// `TimeSinceEpoch` as of 00:00:00 UTC today.
     pub fn today() -> Self {
         let now: u64 = seconds_since_epoch();
         let midnight: u64 = now - (now % SECONDS_IN_DAY);
@@ -363,6 +397,7 @@ impl TimeSinceEpoch {
 
 /* --------------------------------- */
 
+/// Same as `new()`: the current time, not the epoch.
 impl Default for TimeSinceEpoch {
     fn default() -> Self {
         Self::new()
@@ -599,6 +634,7 @@ impl From<Instant> for TimeSinceEpoch {
 
 /* --------------------------------- */
 
+/// Formats as `YYYY-MM-DD HH:MM:SS.mmm` (UTC), milliseconds truncated.
 impl Display for TimeSinceEpoch {
     fn fmt(&self, f: &mut Formatter) -> fmt::Result {
         /*
@@ -618,7 +654,8 @@ impl Display for TimeSinceEpoch {
 
 /* ######################################################################### */
 
-/// A trait for converting types into `Duration`.
+/// A trait for converting types into `Duration`. Negative values and NaN
+/// become zero; floats too large for a `Duration` saturate at `Duration::MAX`.
 trait IntoDuration {
     fn into_duration(self) -> Duration;
 }
@@ -748,8 +785,11 @@ fn instant_since_epoch(t: Instant) -> Duration {
 
 /* ######################################################################### */
 
-/// Get the year, month, day, hour, minute and second from seconds since
-/// UNIX epoch. Takes leap years into account.
+/**
+Get the UTC year, month, day, hour, minute and second from seconds since the
+UNIX epoch. Takes leap years into account. The day count is held in a `u32`,
+so dates past roughly the year 11.76 million wrap around.
+*/
 pub fn year_month_day_h_m_s(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
     let days: u32 = (seconds / SECONDS_IN_DAY) as u32;
     let leftover: u32 = (seconds % SECONDS_IN_DAY) as u32;
@@ -793,6 +833,7 @@ fn is_leap_year(year: u32) -> bool {
 }
 
 /// Get the number of days in a month, taking leap years into account.
+/// `month` is 1-based; values outside 1..=12 return 31.
 #[inline]
 pub fn days_in_month(year: u32, month: u32) -> u32 {
     match month {

@@ -10,8 +10,9 @@ The main motivation for this struct is to halve the storage size needed for stor
 - **No sub-second Precision**: `SecondsSinceEpoch`
 - **With sub-second Precision**: `TimeSinceEpoch`
 - **Conversions**: Multiple conversions implemented to/from standard Rust time types and numeric formats
-- **Time deltas**: Differences between timestamps are cast to `Duration`
+- **Time deltas**: `since()` returns the elapsed time as a `Duration`; `Duration`s and plain seconds can be added to and subtracted from timestamps
 - **Calendar Aware**: Leap years are taken into account
+- **Saturating**: Arithmetic and conversions clamp to the representable range instead of overflowing or panicking
 
 ## Installation
 
@@ -29,13 +30,15 @@ timesince = { git = "https://github.com/Ukko-Ylijumala/timesince-rs" }
 A space-efficient timestamp using `u64` for second-level precision.
 
 ```rust
+use timesince::SecondsSinceEpoch;
+
 // Create a timestamp for the current time
 let now = SecondsSinceEpoch::new();
 
 // Create from a specific timestamp 2009-12-31 15:20:31 UTC
 let specific = SecondsSinceEpoch::new_from(1262272831u64);
 
-// Get start of day
+// Get start of day (UTC)
 let today = SecondsSinceEpoch::today();
 ```
 
@@ -44,6 +47,8 @@ let today = SecondsSinceEpoch::today();
 A high-precision timestamp using `f64` for sub-second accuracy.
 
 ```rust
+use timesince::TimeSinceEpoch;
+
 // Create a high-precision current timestamp
 let now = TimeSinceEpoch::new();
 
@@ -58,12 +63,17 @@ let hour = TimeSinceEpoch::this_hour();
 
 Both timestamp types support conversions with:
 
-- `std::time::SystemTime`
-- `std::time::Instant`
-- `u64`, `u32`, `i64`, `i32`, `f64`
+- `std::time::SystemTime`, both ways (times before 1970 become the epoch)
+- `std::time::Instant`, both ways, including instants in the future
+- `u64`, `u32`, `i64`, `i32`, `f64` into a timestamp (negative values become 0), and back to the inner `u64` / `f64`
+
+`SecondsSinceEpoch` also converts into `TimeSinceEpoch`.
 
 Example:
 ```rust
+use std::time::SystemTime;
+use timesince::SecondsSinceEpoch;
+
 // Convert from SystemTime
 let system_time = SystemTime::now();
 let sse: SecondsSinceEpoch = system_time.into();
@@ -76,26 +86,36 @@ let back_to_system: SystemTime = sse.into();
 
 ```rust
 use std::time::Duration;
+use timesince::SecondsSinceEpoch;
 
 let time1 = SecondsSinceEpoch::new();
 let time2 = SecondsSinceEpoch::new_from(3600u64); // 1 hour
 
-// Addition
+// Addition: another timestamp, a `Duration` or plain seconds
 let sum = time1 + time2;
 let with_duration = time1 + Duration::from_secs(3600);
+let with_seconds = time1 + 3600u64;
 
 // Subtraction
 let diff = time1 - time2;
 let duration_diff = time1 - Duration::from_secs(3600);
 
-// Get elapsed time
-let elapsed = time1.since();
+// Get elapsed time as a `Duration` (zero for timestamps in the future)
+let elapsed = duration_diff.since();
+assert_eq!(with_duration.since(), Duration::ZERO);
+
+// Arithmetic saturates instead of overflowing
+assert_eq!(*(time1 - Duration::MAX), 0);
 ```
+
+Adding or subtracting two timestamps gives another timestamp (the sum or difference in seconds since the epoch), not a `Duration`. A negative right-hand operand, such as `-5i64` or `-1.5f64`, counts as 0.
 
 ## Calendar Functions
 
 ```rust
-// Get year, month, day, hour, minute, second
+use timesince::{days_in_month, year_month_day_h_m_s};
+
+// Get year, month, day, hour, minute, second (UTC)
 let (year, month, day, hour, min, sec) = year_month_day_h_m_s(1262272831);
 
 // Check days in a specific month (handles leap years)
@@ -107,26 +127,35 @@ let days = days_in_month(2024, 2); // Returns 29 (leap year)
 Both types implement `Display` for human-readable output:
 
 ```rust
-let sse = SecondsSinceEpoch::new_from(1262272831);
+use timesince::{SecondsSinceEpoch, TimeSinceEpoch};
+
+let sse = SecondsSinceEpoch::new_from(1262272831u64);
 println!("{}", sse); // Outputs: "2009-12-31 15:20:31"
 
 let tse = TimeSinceEpoch::new_from(1262272831.123);
 println!("{}", tse); // Outputs: "2009-12-31 15:20:31.123"
 ```
 
+`TimeSinceEpoch` shows milliseconds, truncated rather than rounded.
+
 ## Technical Details
 
 - All timestamps are UTC-based
-- Negative values are converted to 0 where applicable
-- Uses saturating arithmetic to prevent overflow
-- Sub-second precision is maintained with TimeSinceEpoch
+- Negative values (and NaN, for `TimeSinceEpoch`) are converted to 0, including on deserialization; only writing through `DerefMut` bypasses this
+- Arithmetic saturates: results never go below the epoch, and `SecondsSinceEpoch` stops at `u64::MAX` seconds
+- Conversions to `SystemTime` and `Instant` saturate at the range the platform can represent
+- `since()` returns zero for timestamps in the future
+- Sub-second precision is maintained with TimeSinceEpoch; its `f64` resolves about 0.24 µs at present-day values
+- `TimeSinceEpoch` ordering, equality and hashing use the IEEE 754 total order, so it works as a `BTreeMap` / `HashMap` key
+- `Default` is the current time (same as `new()`), not the epoch
 
 ## Limitations
 
 - No timezone support (UTC only)
-- Year 2999 upper limit in some functions
+- Calendar conversion (`year_month_day_h_m_s`, `Display`) wraps around past roughly the year 11.76 million
 - No date string parsing
 - Some conversions (e.g., from `Instant` and `SystemTime`) are lossy
+- `Instant` conversions go through the current wall clock, so they shift if the system clock is adjusted
 
 ## Testing
 
@@ -138,7 +167,7 @@ cargo test
 
 ## License
 
-Copyright (c) 2024 Mikko Tanner. All rights reserved.
+Copyright (c) 2024-2026 Mikko Tanner. All rights reserved.
 
 License: MIT OR Apache-2.0
 
@@ -148,6 +177,16 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- Unreleased
+    - Fix `TimeSinceEpoch` ordering, equality and hashing disagreeing (NaN broke sorting and `BTreeSet`s)
+    - Fix panics in `since()`, arithmetic, and `SystemTime` / `Instant` conversions; these now saturate
+    - Fix `TimeSinceEpoch` display printing a four-digit fraction just below a whole second
+    - Clamp negative and NaN input on every `TimeSinceEpoch` path, including deserialization
+    - `+=` / `-=` on `TimeSinceEpoch` treat a negative operand as 0, like `+` / `-`
+    - `From<Instant>` handles future instants
+    - Both types are now `Copy`
+- 0.3.2: Fix fractional seconds formatting in `TimeSinceEpoch`'s `Display`
+- 0.3.1: serde `Serialize` / `Deserialize` for both types
 - 0.3.0: Initial library version
     - SecondsSinceEpoch
     - TimeSinceEpoch
