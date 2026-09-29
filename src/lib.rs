@@ -891,11 +891,17 @@ mod tests {
     /// 2009-12-31 15:20:31 UTC
     const TEST_TIME: u64 = 1_262_272_831;
 
+    /*
+    Tests that read the clock bracket the call with readings taken before and
+    after it, so a second, hour or day rolling over in between can't fail them.
+    */
+
     #[test]
     fn test_new() {
+        let before: u64 = seconds_since_epoch();
         let new: SecondsSinceEpoch = SecondsSinceEpoch::new();
-        let current_time: u64 = seconds_since_epoch();
-        assert_eq!(new.get(), current_time);
+        let after: u64 = seconds_since_epoch();
+        assert!((before..=after).contains(&new.get()), "{new:?} not in {before}..={after}");
     }
 
     #[test]
@@ -908,12 +914,12 @@ mod tests {
     #[test]
     fn test_since() {
         let past_sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME);
+        let before: u64 = seconds_since_epoch() - TEST_TIME;
         let elapsed: Duration = past_sse.since();
-        let now: SystemTime = SystemTime::now();
-        let expected_elapsed: Duration =
-            Duration::from_secs(now.duration_since(EPOCH).unwrap().as_secs())
-                - Duration::from_secs(TEST_TIME);
-        assert_eq!(elapsed, expected_elapsed);
+        let after: u64 = seconds_since_epoch() - TEST_TIME;
+        assert_eq!(elapsed.subsec_nanos(), 0, "Whole seconds expected: {elapsed:?}");
+        let secs: u64 = elapsed.as_secs();
+        assert!((before..=after).contains(&secs), "{secs} not in {before}..={after}");
     }
 
     #[test]
@@ -924,20 +930,23 @@ mod tests {
         assert_eq!(system_time, expected);
     }
 
+    /// Uses a recent time: an `Instant` before boot isn't representable everywhere.
     #[test]
     fn test_as_instant() {
-        let sse: SecondsSinceEpoch = SecondsSinceEpoch::new_from(TEST_TIME);
-        let sse_to_instant: Instant = sse.into();
-        let expected: Instant =
-            Instant::now() - Duration::from_secs(seconds_since_epoch() - TEST_TIME);
-        assert_eq!(sse_to_instant.elapsed().as_secs(), expected.elapsed().as_secs());
+        let then: u64 = seconds_since_epoch() - 60;
+        let sse_to_instant: Instant = SecondsSinceEpoch::new_from(then).into();
+        let expected: Duration = time_since_epoch() - Duration::from_secs(then);
+        let elapsed: Duration = sse_to_instant.elapsed();
+        let err: Duration = elapsed.max(expected) - elapsed.min(expected);
+        assert!(err < Duration::from_millis(100), "Off by {err:?}");
     }
 
     #[test]
     fn test_now() {
+        let before: u64 = seconds_since_epoch();
         let now: u64 = SecondsSinceEpoch::now();
-        let current_time: u64 = seconds_since_epoch();
-        assert_eq!(now, current_time);
+        let after: u64 = seconds_since_epoch();
+        assert!((before..=after).contains(&now), "{now} not in {before}..={after}");
     }
 
     #[test]
@@ -984,31 +993,39 @@ mod tests {
 
     #[test]
     fn test_sse_today() {
+        let midnight = |now: u64| -> u64 {
+            let (_, _, _, h, m, s) = year_month_day_h_m_s(now);
+            now - (u64::from(h) * SECONDS_IN_HOUR + u64::from(m * 60 + s))
+        };
+        let before: u64 = seconds_since_epoch();
         let today: SecondsSinceEpoch = SecondsSinceEpoch::today();
-        let now: u64 = seconds_since_epoch();
-        let (_, _, _, h, m, s) = year_month_day_h_m_s(now);
-        let expected: u64 = now - (u64::from(h) * SECONDS_IN_HOUR + u64::from(m * 60 + s));
-        assert_eq!(
-            *today,
-            expected,
-            "Today mismatch: {} != {}",
+        let after: u64 = seconds_since_epoch();
+        let expected: [u64; 2] = [midnight(before), midnight(after)];
+        assert!(
+            expected.contains(&today.get()),
+            "Today mismatch: {} not in [{}, {}]",
             today,
-            SecondsSinceEpoch::from(expected)
+            SecondsSinceEpoch::from(expected[0]),
+            SecondsSinceEpoch::from(expected[1])
         );
     }
 
     #[test]
     fn test_sse_this_hour() {
+        let top_of_hour = |now: u64| -> u64 {
+            let (_, _, _, _, m, s) = year_month_day_h_m_s(now);
+            now - u64::from(m * 60 + s)
+        };
+        let before: u64 = seconds_since_epoch();
         let hour: SecondsSinceEpoch = SecondsSinceEpoch::this_hour();
-        let now: u64 = seconds_since_epoch();
-        let (_, _, _, _, m, s) = year_month_day_h_m_s(now);
-        let expected: u64 = now - (m * 60 + s) as u64;
-        assert_eq!(
-            *hour,
-            expected,
-            "This hour mismatch: {} != {}",
+        let after: u64 = seconds_since_epoch();
+        let expected: [u64; 2] = [top_of_hour(before), top_of_hour(after)];
+        assert!(
+            expected.contains(&hour.get()),
+            "This hour mismatch: {} not in [{}, {}]",
             hour,
-            SecondsSinceEpoch::from(expected)
+            SecondsSinceEpoch::from(expected[0]),
+            SecondsSinceEpoch::from(expected[1])
         );
     }
 
