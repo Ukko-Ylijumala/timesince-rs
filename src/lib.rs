@@ -255,10 +255,10 @@ impl From<SecondsSinceEpoch> for SystemTime {
 }
 
 // Implement `From` for converting `SystemTime` into `SecondsSinceEpoch`.
-// This conversion is lossy, as we lose sub-second precision.
+// This conversion is lossy, as we lose sub-second precision. Pre-epoch times become 0.
 impl From<SystemTime> for SecondsSinceEpoch {
     fn from(v: SystemTime) -> SecondsSinceEpoch {
-        SecondsSinceEpoch(v.duration_since(EPOCH).unwrap().as_secs())
+        SecondsSinceEpoch(since_epoch(v).as_secs())
     }
 }
 
@@ -569,9 +569,10 @@ impl From<TimeSinceEpoch> for SystemTime {
 }
 
 // Implement `From` for converting `SystemTime` into `TimeSinceEpoch`.
+// Pre-epoch times become 0.0.
 impl From<SystemTime> for TimeSinceEpoch {
     fn from(v: SystemTime) -> TimeSinceEpoch {
-        TimeSinceEpoch(v.duration_since(EPOCH).unwrap().as_secs_f64())
+        TimeSinceEpoch(since_epoch(v).as_secs_f64())
     }
 }
 
@@ -661,10 +662,16 @@ impl IntoDuration for f32 {
 
 /* ######################################################################### */
 
-/// Return the `Duration` since the UNIX epoch.
+/// Return the `Duration` since the UNIX epoch (zero if the clock is set before it).
 #[inline]
 pub fn time_since_epoch() -> Duration {
-    SystemTime::now().duration_since(EPOCH).unwrap()
+    since_epoch(SystemTime::now())
+}
+
+/// `Duration` from the UNIX epoch to `t`; zero for times before the epoch.
+#[inline]
+fn since_epoch(t: SystemTime) -> Duration {
+    t.duration_since(EPOCH).unwrap_or_default()
 }
 
 /// Return the current time in seconds since the UNIX epoch.
@@ -1038,6 +1045,13 @@ mod tests {
         assert_eq!(duration_from_secs_f64(f64::NEG_INFINITY), Duration::ZERO);
         assert_eq!(duration_from_secs_f64(f64::INFINITY), Duration::MAX);
         assert_eq!(duration_from_secs_f64(1e300), Duration::MAX);
+    }
+
+    #[test]
+    fn test_from_pre_epoch_systemtime() {
+        let before: SystemTime = EPOCH - Duration::from_secs(1);
+        assert_eq!(*SecondsSinceEpoch::from(before), 0);
+        assert_eq!(*TimeSinceEpoch::from(before), 0.0);
     }
 
     #[test]
