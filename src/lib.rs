@@ -266,9 +266,10 @@ impl From<SystemTime> for SecondsSinceEpoch {
 /* --------------------------------- */
 
 // Implement `From` for converting `SecondsSinceEpoch` into `Instant`.
+// Future timestamps map to future `Instant`s; saturates where the platform can't go.
 impl From<SecondsSinceEpoch> for Instant {
     fn from(v: SecondsSinceEpoch) -> Instant {
-        Instant::now() - v.since()
+        instant_at(Duration::from_secs(*v))
     }
 }
 
@@ -276,8 +277,7 @@ impl From<SecondsSinceEpoch> for Instant {
 // This conversion is lossy, as we lose sub-second precision.
 impl From<Instant> for SecondsSinceEpoch {
     fn from(v: Instant) -> SecondsSinceEpoch {
-        let instant_creation: u64 = seconds_since_epoch() - v.elapsed().as_secs();
-        SecondsSinceEpoch::from(instant_creation)
+        SecondsSinceEpoch(instant_since_epoch(v).as_secs())
     }
 }
 
@@ -583,16 +583,17 @@ impl From<SystemTime> for TimeSinceEpoch {
 /* --------------------------------- */
 
 // Implement `From` for converting `TimeSinceEpoch` into `Instant`.
+// Future timestamps map to future `Instant`s; saturates where the platform can't go.
 impl From<TimeSinceEpoch> for Instant {
     fn from(v: TimeSinceEpoch) -> Instant {
-        Instant::now() - v.since()
+        instant_at(duration_from_secs_f64(*v))
     }
 }
 
 // Implement `From` for converting `Instant` into `TimeSinceEpoch`.
 impl From<Instant> for TimeSinceEpoch {
     fn from(v: Instant) -> TimeSinceEpoch {
-        TimeSinceEpoch::from(seconds_since_epoch_f64() - v.elapsed().as_secs_f64())
+        TimeSinceEpoch(instant_since_epoch(v).as_secs_f64())
     }
 }
 
@@ -725,6 +726,24 @@ fn saturating_offset<T: Copy>(base: T, offset: Duration, op: fn(&T, Duration) ->
         }
     }
     op(&base, Duration::from_secs(lo)).unwrap_or(base)
+}
+
+/// The `Instant` at which the wall clock reads `target` (time since the epoch).
+fn instant_at(target: Duration) -> Instant {
+    let (now, wall): (Instant, Duration) = (Instant::now(), time_since_epoch());
+    match target.checked_sub(wall) {
+        Some(ahead) => saturating_offset(now, ahead, Instant::checked_add),
+        None => saturating_offset(now, wall - target, Instant::checked_sub),
+    }
+}
+
+/// What the wall clock reads (as time since the epoch) at `t`; may lie in the future.
+fn instant_since_epoch(t: Instant) -> Duration {
+    let (now, wall): (Instant, Duration) = (Instant::now(), time_since_epoch());
+    match t.checked_duration_since(now) {
+        Some(ahead) => wall.saturating_add(ahead),
+        None => wall.saturating_sub(now.duration_since(t)),
+    }
 }
 
 /* ######################################################################### */
@@ -1136,6 +1155,39 @@ mod tests {
         let mut neg: TimeSinceEpoch = TimeSinceEpoch::from(0.0);
         *neg = -5.0;
         assert_eq!(neg.as_systemtime(), EPOCH);
+    }
+
+    #[test]
+    fn test_instant_future() {
+        let ahead: Instant = Instant::now() + Duration::from_secs(3600);
+        let sse: SecondsSinceEpoch = ahead.into();
+        let lead: u64 = *sse - seconds_since_epoch();
+        assert!((3599..=3601).contains(&lead), "Future Instant off: {lead} s ahead");
+        let tse: TimeSinceEpoch = ahead.into();
+        let lead: f64 = *tse - seconds_since_epoch_f64();
+        assert!((lead - 3600.0).abs() < 0.5, "Future Instant off: {lead} s ahead");
+
+        // and back: future timestamps map to future Instants
+        let lead: Duration = tse.as_instant().saturating_duration_since(Instant::now());
+        assert!(lead > Duration::from_secs(3599), "{lead:?}");
+        let sse: SecondsSinceEpoch = SecondsSinceEpoch::from(seconds_since_epoch() + 3600);
+        let lead: Duration = sse.as_instant().saturating_duration_since(Instant::now());
+        assert!(lead > Duration::from_secs(3598), "{lead:?}");
+    }
+
+    #[test]
+    fn test_instant_round_trip() {
+        let then: Instant = Instant::now() - Duration::from_millis(1500);
+        let back: Instant = TimeSinceEpoch::from(then).as_instant();
+        let err: Duration = back.max(then) - back.min(then);
+        assert!(err < Duration::from_millis(10), "Round trip off by {err:?}");
+    }
+
+    #[test]
+    fn test_instant_saturates() {
+        let far: Instant = SecondsSinceEpoch::from(u64::MAX).as_instant();
+        assert!(far > Instant::now() + Duration::from_secs(1 << 38), "{far:?}");
+        assert!(far.checked_add(Duration::from_secs(1)).is_none(), "Not saturated: {far:?}");
     }
 
     #[test]
