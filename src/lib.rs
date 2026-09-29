@@ -505,7 +505,7 @@ impl<T: IntoDuration> Add<T> for TimeSinceEpoch {
     type Output = Self;
 
     fn add(self, rhs: T) -> Self {
-        Self(self.0 + rhs.into_duration().as_secs_f64())
+        Self(self.0 + rhs.into_secs_f64())
     }
 }
 
@@ -513,7 +513,7 @@ impl<T: IntoDuration> Sub<T> for TimeSinceEpoch {
     type Output = Self;
 
     fn sub(self, rhs: T) -> Self {
-        Self(non_negative(self.0 - rhs.into_duration().as_secs_f64()))
+        Self(non_negative(self.0 - rhs.into_secs_f64()))
     }
 }
 
@@ -666,17 +666,29 @@ impl Display for TimeSinceEpoch {
 /// become zero; floats too large for a `Duration` saturate at `Duration::MAX`.
 trait IntoDuration {
     fn into_duration(self) -> Duration;
+
+    /// The same clamped value as plain seconds, skipping the `Duration` round trip
+    /// (and with it the nanosecond rounding and the `Duration::MAX` cap).
+    fn into_secs_f64(self) -> f64;
 }
 
 impl IntoDuration for u64 {
     fn into_duration(self) -> Duration {
         Duration::from_secs(self)
     }
+
+    fn into_secs_f64(self) -> f64 {
+        self as f64
+    }
 }
 
 impl IntoDuration for u32 {
     fn into_duration(self) -> Duration {
         Duration::from_secs(self.into())
+    }
+
+    fn into_secs_f64(self) -> f64 {
+        self.into()
     }
 }
 
@@ -687,6 +699,10 @@ impl IntoDuration for i64 {
             v => v as u64,
         })
     }
+
+    fn into_secs_f64(self) -> f64 {
+        non_negative(self as f64)
+    }
 }
 
 impl IntoDuration for i32 {
@@ -696,17 +712,29 @@ impl IntoDuration for i32 {
             v => v as u64,
         })
     }
+
+    fn into_secs_f64(self) -> f64 {
+        non_negative(self.into())
+    }
 }
 
 impl IntoDuration for f64 {
     fn into_duration(self) -> Duration {
         duration_from_secs_f64(self)
     }
+
+    fn into_secs_f64(self) -> f64 {
+        non_negative(self)
+    }
 }
 
 impl IntoDuration for f32 {
     fn into_duration(self) -> Duration {
         duration_from_secs_f64(self.into())
+    }
+
+    fn into_secs_f64(self) -> f64 {
+        non_negative(self.into())
     }
 }
 
@@ -1250,6 +1278,22 @@ mod tests {
         let far: Instant = SecondsSinceEpoch::from(u64::MAX).as_instant();
         assert!(far > Instant::now() + Duration::from_secs(1 << 38), "{far:?}");
         assert!(far.checked_add(Duration::from_secs(1)).is_none(), "Not saturated: {far:?}");
+    }
+
+    /// `into_secs_f64()` must agree with `into_duration()` wherever a `Duration` is exact.
+    #[test]
+    fn test_tse_numeric_operands() {
+        let base: TimeSinceEpoch = TimeSinceEpoch::from(TEST_TIME);
+        let t: f64 = TEST_TIME as f64;
+        assert_eq!(*(base + 90u64), t + 90.0);
+        assert_eq!(*(base + 90u32), t + 90.0);
+        assert_eq!(*(base + 90i64), t + 90.0);
+        assert_eq!(*(base + -90i32), t);
+        assert_eq!(*(base + 0.5f32), t + 0.5);
+        assert_eq!(*(base - 0.25f64), t - 0.25);
+        assert_eq!(*(base - f64::NAN), t);
+        // no nanosecond rounding on the way: a sub-ns step on a small value survives
+        assert_eq!(*(TimeSinceEpoch::from(1.0) + 1e-10), 1.0 + 1e-10);
     }
 
     #[test]
