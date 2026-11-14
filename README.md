@@ -276,6 +276,12 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- 0.3.5: Time for people, both ways
+    - `CivilTime`: calendar time in UTC or at a `UtcOffset`, before 1970 too, from and to seconds, parts and text (`parse`: ISO 8601 / RFC 3339)
+    - `DateFormat`: date and time layouts as `const`s (`DATE_TIME`, `DATE`, `TIME`, `RFC3339`, `COMPACT`), with a fraction of the second and the offset
+    - `DurationFormat`: `350ms`, `12.3s`, `3m05s`, `3d14h`, `25 min ago` as `const` layouts (`COMPACT`, `PRECISE`, `FULL`, `AGO`), and `parse` for `1h30m` / `1.5 hours`
+    - new `local` feature (not in default): the system's time zone through `libc`'s `localtime_r`
+    - `serde` is a feature now, on by default; without it the crate has no dependencies
 - 0.3.4: Performance and robustness
     - `year_month_day_h_m_s` (and so `Display`) runs in constant time instead of looping over every year since 1970, and saturates instead of wrapping for dates past year `u32::MAX`
     - `TimeSinceEpoch` plus or minus a number adds the seconds directly instead of converting through `Duration`: faster, and without rounding to whole nanoseconds
