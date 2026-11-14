@@ -11,9 +11,17 @@ keywords = ["time", "date", "duration", "epoch", "timestamp", "conversion"]
 publish = false
 edition = "2021"
 
+[features]
+# Default: serde on (the crate's surface before the feature existed).
+# Consumers wanting no dependencies at all: default-features = false
+default = ["serde"]
+# Serialize / Deserialize for SecondsSinceEpoch and TimeSinceEpoch
+serde = ["dep:serde"]
+
 [dependencies.serde]
 version = "1.0"
 features = ["derive"]
+optional = true
 
 [dev-dependencies]
 serde_json = "1.0"

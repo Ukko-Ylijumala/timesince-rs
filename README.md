@@ -23,6 +23,14 @@ Add this to your `Cargo.toml`:
 timesince = { git = "https://github.com/Ukko-Ylijumala/timesince-rs" }
 ```
 
+`serde` support (`Serialize` / `Deserialize` for both types) is a cargo feature, on by default. Without it the crate has no dependencies:
+
+```toml
+[dependencies.timesince]
+git = "https://github.com/Ukko-Ylijumala/timesince-rs"
+default-features = false
+```
+
 ## Types
 
 ### SecondsSinceEpoch

@@ -12,6 +12,8 @@ Both convert to and from `SystemTime`, `Instant` and plain numbers, and
 Negative input becomes the epoch, and arithmetic and conversions saturate
 at the representable range instead of overflowing or panicking.
 
+`serde` support for the two timestamp types is a feature, on by default.
+
 ```
 use std::time::Duration;
 use timesince::{SecondsSinceEpoch, TimeSinceEpoch};
@@ -26,6 +28,7 @@ assert_eq!(precise.to_string(), "2009-12-31 15:20:31.123");
 ```
 */
 
+#[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};
 use std::{
     cmp::Ordering,
@@ -73,7 +76,8 @@ const MAX_CALENDAR_SECS: u64 = 135_536_014_634_284_799;
 /// Negative input (including pre-1970 `SystemTime`s) becomes 0, arithmetic
 /// saturates at 0 and `u64::MAX`, and conversions to `SystemTime` and
 /// `Instant` saturate at what the platform can represent.
-#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
+#[derive(Debug, Clone, Copy, Hash, PartialEq, Eq, PartialOrd, Ord)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
 pub struct SecondsSinceEpoch(u64);
 
 impl SecondsSinceEpoch {
@@ -341,11 +345,13 @@ impl Display for SecondsSinceEpoch {
 ///
 /// Negative values and NaN are clamped to 0.0 on every path except
 /// `DerefMut`, which writes the raw value.
-#[derive(Debug, Clone, Copy, Serialize, Deserialize)]
-#[serde(from = "RawTimeSinceEpoch")]
+#[derive(Debug, Clone, Copy)]
+#[cfg_attr(feature = "serde", derive(Serialize, Deserialize))]
+#[cfg_attr(feature = "serde", serde(from = "RawTimeSinceEpoch"))]
 pub struct TimeSinceEpoch(f64);
 
 /// Wire shape of `TimeSinceEpoch`; deserializing through it applies the clamping.
+#[cfg(feature = "serde")]
 #[derive(Deserialize)]
 #[serde(rename = "TimeSinceEpoch")]
 struct RawTimeSinceEpoch(f64);
@@ -549,6 +555,7 @@ impl From<f64> for TimeSinceEpoch {
     }
 }
 
+#[cfg(feature = "serde")]
 impl From<RawTimeSinceEpoch> for TimeSinceEpoch {
     fn from(v: RawTimeSinceEpoch) -> Self {
         Self::from(v.0)
@@ -1242,6 +1249,7 @@ mod tests {
         assert_eq!(*tse, 90.0);
     }
 
+    #[cfg(feature = "serde")]
     #[test]
     fn test_tse_deserialize_clamps() {
         let tse: TimeSinceEpoch = serde_json::from_str("-5.5").unwrap();
