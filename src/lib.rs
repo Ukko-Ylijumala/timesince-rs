@@ -12,6 +12,15 @@ Both convert to and from `SystemTime`, `Instant` and plain numbers, and
 Negative input becomes the epoch, and arithmetic and conversions saturate
 at the representable range instead of overflowing or panicking.
 
+For people, both ways:
+
+- [`CivilTime`]: a moment as a calendar reads it, in UTC or at a
+  [`UtcOffset`] (the system's own with the `local` feature), before 1970
+  too; [`CivilTime::parse`] reads ISO 8601 / RFC 3339.
+- [`DateFormat`]: one way of writing a date and a time, built in a `const`.
+- [`DurationFormat`]: a length of time (`3m05s`, `12.3s`, `25 min ago`),
+  written and read back.
+
 `serde` support for the two timestamp types is a feature, on by default.
 
 ```
@@ -27,6 +36,14 @@ let precise = TimeSinceEpoch::new_from(1_262_272_831.123);
 assert_eq!(precise.to_string(), "2009-12-31 15:20:31.123");
 ```
 */
+
+mod civil;
+mod error;
+mod span;
+
+pub use civil::{CivilTime, DateFormat, Dated, OffsetStyle, TimePart, UtcOffset};
+pub use error::ParseError;
+pub use span::{DurationFormat, Precision, Spanned, Unit};
 
 #[cfg(feature = "serde")]
 use serde::{Deserialize, Serialize};

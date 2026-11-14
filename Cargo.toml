@@ -17,6 +17,12 @@ edition = "2021"
 default = ["serde"]
 # Serialize / Deserialize for SecondsSinceEpoch and TimeSinceEpoch
 serde = ["dep:serde"]
+# the system's time zone: UtcOffset::local_at, CivilTime::local / now_local
+# (localtime_r through libc; Unix only, not in default)
+local = ["dep:libc"]
+
+[dependencies]
+libc = { version = "0.2", optional = true }
 
 [dependencies.serde]
 version = "1.0"

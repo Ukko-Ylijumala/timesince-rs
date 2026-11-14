@@ -12,6 +12,10 @@ The main motivation for this struct is to halve the storage size needed for stor
 - **Conversions**: Multiple conversions implemented to/from standard Rust time types and numeric formats
 - **Time deltas**: `since()` returns the elapsed time as a `Duration`; `Duration`s and plain seconds can be added to and subtracted from timestamps
 - **Calendar Aware**: Leap years are taken into account
+- **Calendar time**: `CivilTime` is a moment as a calendar reads it, in UTC or at a `UtcOffset`, before 1970 too; from and to seconds since the epoch, its parts, or a text (`parse`: ISO 8601 / RFC 3339)
+- **Date layouts**: `DateFormat`, one way of writing a date and a time, built in a `const`: `2009-12-31 15:20:31`, `15:20:31.123`, `2009-12-31T17:20:31+02:00`, `2009-12-31-152031`
+- **Duration layouts**: `DurationFormat`, a length of time for people, written and read back: `350ms`, `12.3s`, `3m05s`, `2h07m`, `3d14h`, `25 min ago`
+- **Local time** (feature `local`): the system's time zone, daylight saving included, through `localtime_r`
 - **Saturating**: Arithmetic and conversions clamp to the representable range instead of overflowing or panicking
 
 ## Installation
@@ -23,7 +27,14 @@ Add this to your `Cargo.toml`:
 timesince = { git = "https://github.com/Ukko-Ylijumala/timesince-rs" }
 ```
 
-`serde` support (`Serialize` / `Deserialize` for both types) is a cargo feature, on by default. Without it the crate has no dependencies:
+Cargo features:
+
+| Feature | Default | Contents |
+|---------|---------|----------|
+| `serde` | yes     | `Serialize` / `Deserialize` for `SecondsSinceEpoch` and `TimeSinceEpoch` |
+| `local` | no      | `UtcOffset::local_at` / `local`, `CivilTime::local` / `now_local`: the system's time zone (pulls `libc`; Unix only) |
+
+Without either the crate has no dependencies:
 
 ```toml
 [dependencies.timesince]
@@ -130,6 +141,83 @@ let (year, month, day, hour, min, sec) = year_month_day_h_m_s(1262272831);
 let days = days_in_month(2024, 2); // Returns 29 (leap year)
 ```
 
+## Calendar Time and Date Layouts
+
+`CivilTime` holds the year, month, day, hour, minute, second and nanosecond of a moment, as a clock at some offset from UTC reads it. Unlike the two timestamp types it reaches before 1970.
+
+```rust
+use timesince::{CivilTime, DateFormat, SecondsSinceEpoch, TimePart, UtcOffset};
+
+// from seconds since the epoch: in UTC, or as a clock two hours east reads it
+let utc = CivilTime::utc(1_262_272_831);
+let helsinki = CivilTime::at(1_262_272_831, UtcOffset::east(2, 0));
+assert_eq!(utc.to_string(), "2009-12-31 15:20:31");
+assert_eq!((helsinki.hour(), helsinki.unix_secs()), (17, 1_262_272_831));
+
+// a layout is a const: start from a preset, change what differs
+const LOG: DateFormat = DateFormat::TIME.fraction(3);                       // 15:20:31.123
+const MINUTES: DateFormat = DateFormat::DATE_TIME.time(TimePart::Minutes);  // 2009-12-31 15:20
+
+assert_eq!(DateFormat::RFC3339.format(helsinki), "2009-12-31T17:20:31+02:00");
+assert_eq!(DateFormat::COMPACT.format(utc), "2009-12-31-152031");
+assert_eq!(MINUTES.format(SecondsSinceEpoch::new_from(1_262_272_831u64)), "2009-12-31 15:20");
+assert_eq!(format!("{:>14}", LOG.display(utc)), "  15:20:31.000");
+
+// and back: a date, or a date and a time, with or without an offset
+let t = CivilTime::parse("2009-12-31T17:20:31+02:00").unwrap();
+assert_eq!(t.unix_secs(), 1_262_272_831);
+assert_eq!(CivilTime::parse("2009-12-31").unwrap().unix_days(), 14_609);
+assert!(CivilTime::from_ymd(2023, 2, 29).is_none());
+```
+
+`DateFormat::format` and `display` take a `CivilTime`, a `SecondsSinceEpoch`, a `TimeSinceEpoch` or a `SystemTime`; the last three are written in UTC.
+
+A `UtcOffset` is a number of seconds and knows nothing of daylight saving. With the `local` feature the system's time zone gives the offset of a moment:
+
+```rust,ignore
+use timesince::{CivilTime, DateFormat, UtcOffset};
+
+let now = CivilTime::now_local();                       // the wall clock here
+let then = CivilTime::local(1_262_272_831);             // with the offset in force then
+let offset = UtcOffset::local_at(1_262_272_831);        // +02:00 in Helsinki, in winter
+println!("{}", DateFormat::RFC3339.format(now));
+```
+
+## Duration Layouts
+
+`DurationFormat` writes a `Duration` the way a status line does. Under a minute it is one number in one unit; from a minute up, whole units, the largest first. Nothing is rounded up: `59.99s` is never `60s`.
+
+| Preset    | Writes |
+|-----------|--------|
+| `COMPACT` | `0s`, `45s`, `3m05s`, `2h07m`, `3d14h` |
+| `PRECISE` | `812ns`, `4.10ms`, `12.3s`, then as `COMPACT` |
+| `FULL`    | `250ms`, `4s`, `2h`, `1d2h3m4s` |
+| `AGO`     | `just now`, `25 min ago`, `9 h ago`, `3 d ago` |
+
+```rust
+use std::time::Duration;
+use timesince::{DurationFormat, Precision, Unit};
+
+const UPTIME: DurationFormat = DurationFormat::COMPACT;
+const RTT: DurationFormat = DurationFormat::PRECISE.smallest(Unit::Millis);
+const ETA: DurationFormat = DurationFormat::COMPACT.units(1).under("<1s");
+
+assert_eq!(UPTIME.format_secs(309_240), "3d13h");
+assert_eq!(RTT.format(Duration::from_micros(12_345)), "12.3ms");
+assert_eq!(ETA.format(Duration::from_millis(400)), "<1s");
+assert_eq!(UPTIME.trim(true).format_secs(180), "3m");
+assert_eq!(UPTIME.largest(Unit::Hours).format_secs(180_000), "50h00m");
+assert_eq!(UPTIME.precision(Precision::Fixed(1)).format(Duration::from_millis(12_340)), "12.3s");
+
+// and back, for a timeout or an interval someone typed
+assert_eq!(UPTIME.parse("1h30m"), Ok(Duration::from_secs(5400)));
+assert_eq!(UPTIME.parse("1.5 hours"), Ok(Duration::from_secs(5400)));
+assert_eq!(UPTIME.parse("90"), Ok(Duration::from_secs(90)));
+assert_eq!(DurationFormat::AGO.parse("25 min ago"), Ok(Duration::from_secs(1500)));
+```
+
+A layout sets how many units are shown (`units`), the smallest and the largest of them, their labels, whether the lower ones are padded (`3m05s`) and whether zeros at the end are left out (`trim`), what stands between number and label and between units, a suffix, and a text for anything shorter than the smallest unit (`under`).
+
 ## Display Formatting
 
 Both types implement `Display` for human-readable output:
@@ -148,7 +236,9 @@ println!("{}", tse); // Outputs: "2009-12-31 15:20:31.123"
 
 ## Technical Details
 
-- All timestamps are UTC-based
+- `SecondsSinceEpoch` and `TimeSinceEpoch` are UTC-based; a `CivilTime` carries the offset its fields were read at
+- `CivilTime` is the proleptic Gregorian calendar over the whole of `i64` seconds either side of the epoch; a leap second (`:60`) is read as the second before it
+- `DateFormat` cuts the fraction of a second and `DurationFormat` cuts everything it does not show; neither rounds up
 - Negative values (and NaN, for `TimeSinceEpoch`) are converted to 0, including on deserialization; only writing through `DerefMut` bypasses this
 - Arithmetic saturates: results never go below the epoch, and `SecondsSinceEpoch` stops at `u64::MAX` seconds
 - Conversions to `SystemTime` and `Instant` saturate at the range the platform can represent
@@ -159,9 +249,10 @@ println!("{}", tse); // Outputs: "2009-12-31 15:20:31.123"
 
 ## Limitations
 
-- No timezone support (UTC only)
-- Calendar conversion (`year_month_day_h_m_s`, `Display`) saturates at the end of year 4294967295 (`u32::MAX`)
-- No date string parsing
+- No time zones by name: a `UtcOffset` is a fixed number of seconds; only the system's own zone can be asked (feature `local`, Unix)
+- Calendar conversion of the two timestamp types (`year_month_day_h_m_s`, `Display`) saturates at the end of year 4294967295 (`u32::MAX`)
+- Dates are read as ISO 8601 / RFC 3339 only, and written with numbers only: no month or weekday names
+- `DurationFormat` stops at days: no weeks, months or years, and one label per unit (no `1 hour` / `2 hours`)
 - Some conversions (e.g., from `Instant` and `SystemTime`) are lossy
 - `Instant` conversions go through the current wall clock, so they shift if the system clock is adjusted
 
