@@ -191,7 +191,7 @@ println!("{}", DateFormat::RFC3339.format(now));
 |-----------|--------|
 | `COMPACT` | `0s`, `45s`, `3m05s`, `2h07m`, `3d14h` |
 | `PRECISE` | `812ns`, `4.10ms`, `12.3s`, then as `COMPACT` |
-| `FULL`    | `250ms`, `4s`, `2h`, `1d2h3m4s` |
+| `FULL`    | `250ms`, `4s`, `2h`, `1h5s`, `1d2h3m4s` |
 | `AGO`     | `just now`, `25 min ago`, `9 h ago`, `3 d ago` |
 
 ```rust
@@ -216,7 +216,7 @@ assert_eq!(UPTIME.parse("90"), Ok(Duration::from_secs(90)));
 assert_eq!(DurationFormat::AGO.parse("25 min ago"), Ok(Duration::from_secs(1500)));
 ```
 
-A layout sets how many units are shown (`units`), the smallest and the largest of them, their labels, whether the lower ones are padded (`3m05s`) and whether zeros at the end are left out (`trim`), what stands between number and label and between units, a suffix, and a text for anything shorter than the smallest unit (`under`).
+A layout sets how many units are shown (`units`), the smallest and the largest of them, their labels, whether the lower ones are padded (`3m05s`), whether zeros at the end are left out (`trim`) or a zero unit anywhere (`skip_zero`: `1h5s`), what stands between number and label and between units, a suffix, and a text for anything shorter than the smallest unit (`under`).
 
 ## Display Formatting
 

@@ -140,7 +140,7 @@ has passed in full, as a clock shows it, so `59.99s` is never `60s`.
 |-----------|--------|
 | `COMPACT` | `0s`, `45s`, `3m05s`, `2h07m`, `3d14h`: whole seconds, two units |
 | `PRECISE` | `812ns`, `4.10ms`, `12.3s`, then as `COMPACT`: three digits under a minute |
-| `FULL`    | `250ms`, `4s`, `1d2h3m4s`, `2h`: every unit that is not zero |
+| `FULL`    | `250ms`, `4s`, `1d2h3m4s`, `2h`, `1h5s`: every unit that is not zero |
 | `AGO`     | `just now`, `25 min ago`, `9 h ago`, `3 d ago` |
 
 Every setter is `const` and returns the changed copy.
@@ -166,6 +166,7 @@ pub struct DurationFormat {
     units: u8,
     pad: bool,
     trim: bool,
+    skip_zero: bool,
     sep: &'static str,
     join: &'static str,
     smallest: Unit,
@@ -182,6 +183,7 @@ impl DurationFormat {
         units: 2,
         pad: true,
         trim: false,
+        skip_zero: false,
         sep: "",
         join: "",
         smallest: Unit::Seconds,
@@ -202,11 +204,12 @@ impl DurationFormat {
         .precision(Precision::Significant(3));
 
     /// Every unit that is not zero, down to seconds, and milliseconds under one:
-    /// `250ms`, `4s`, `2h`, `1d2h3m4s`. As `nft` writes a timeout.
+    /// `250ms`, `4s`, `2h`, `1h5s`, `1d2h3m4s`. As `nft` writes a timeout.
     pub const FULL: DurationFormat = DurationFormat::COMPACT
         .units(MAX_UNITS)
         .pad(false)
         .trim(true)
+        .skip_zero(true)
         .smallest(Unit::Millis)
         .under("0s");
 
@@ -258,6 +261,14 @@ impl DurationFormat {
     #[must_use]
     pub const fn trim(mut self, trim: bool) -> Self {
         self.trim = trim;
+        self
+    }
+
+    /// Whether a unit that is zero is left out wherever it stands, not only at the
+    /// end as [trim](Self::trim) has it: `1h5s` for `1h0m5s`. The first unit always stays.
+    #[must_use]
+    pub const fn skip_zero(mut self, skip: bool) -> Self {
+        self.skip_zero = skip;
         self
     }
 
@@ -409,7 +420,14 @@ impl DurationFormat {
             shown.push((rest / unit.nanos(), unit));
             rest %= unit.nanos();
         }
-        if self.trim {
+        if self.skip_zero {
+            // the first is the unit the duration starts in: it stays, zero or not
+            let mut at: usize = 0;
+            shown.retain(|(count, _)| {
+                at += 1;
+                at == 1 || *count != 0
+            });
+        } else if self.trim {
             while shown.len() > 1 && shown.last().is_some_and(|(count, _)| *count == 0) {
                 shown.pop();
             }
@@ -644,13 +662,33 @@ mod tests {
             (Duration::from_millis(250), "250ms"),
             (Duration::from_secs(4), "4s"),
             (Duration::from_secs(2 * HOUR), "2h"),
-            (Duration::from_secs(2 * HOUR + 5), "2h0m5s"),
+            (Duration::from_secs(2 * HOUR + 5), "2h5s"),
+            (Duration::from_secs(DAY + 3 * MIN), "1d3m"),
+            (Duration::from_secs(DAY + 4), "1d4s"),
             (Duration::from_secs(DAY + 2 * HOUR + 3 * MIN + 4), "1d2h3m4s"),
             (Duration::from_secs(DAY), "1d"),
         ] {
             assert_eq!(f.format(d), expected, "Failed: {d:?}");
         }
         assert_eq!(f.join(" ").format_secs(DAY + 2 * HOUR + 3 * MIN + 4), "1d 2h 3m 4s");
+        assert_eq!(f.join(" ").format_secs(DAY + 4), "1d 4s");
+    }
+
+    #[test]
+    fn skip_zero() {
+        let f = DurationFormat::COMPACT.units(4);
+        assert_eq!(f.format_secs(2 * HOUR + 5), "2h00m05s");
+        assert_eq!(f.trim(true).format_secs(2 * HOUR + 5), "2h00m05s");
+        assert_eq!(f.trim(true).format_secs(2 * HOUR), "2h");
+        // what is left keeps its padding
+        assert_eq!(f.skip_zero(true).format_secs(2 * HOUR + 5), "2h05s");
+        assert_eq!(f.skip_zero(true).format_secs(2 * HOUR), "2h");
+        assert_eq!(f.skip_zero(true).format_secs(DAY + 3 * MIN + 4), "1d03m04s");
+        // only the units a layout shows are looked at: the seconds are past the two of COMPACT
+        assert_eq!(DurationFormat::COMPACT.skip_zero(true).format_secs(2 * HOUR + 5), "2h");
+        // a first unit that is zero stays: there is nothing else to write
+        let hours = DurationFormat::COMPACT.smallest(Unit::Hours).skip_zero(true);
+        assert_eq!(hours.format_secs(5 * MIN), "0h");
     }
 
     #[test]
@@ -784,7 +822,7 @@ mod tests {
             DurationFormat::COMPACT.sep(" ").join(" ").suffix(" ago"),
         ];
         for layout in layouts {
-            for secs in [0, 1, 59, 60, 185, HOUR, DAY - 1, DAY, 3 * DAY + 14 * HOUR + 7 * MIN + 9] {
+            for secs in [0, 1, 59, 60, 185, HOUR, HOUR + 1, DAY - 1, DAY, DAY + 7, 3 * DAY + 14 * HOUR + 7 * MIN + 9] {
                 let text = layout.format_secs(secs);
                 let back = layout.parse(&text).unwrap_or_else(|e| panic!("'{text}': {e}"));
                 // nothing is rounded up, so what reads back is never more
