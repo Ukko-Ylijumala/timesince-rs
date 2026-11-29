@@ -682,14 +682,23 @@ the end of the year.
 */
 pub(crate) const fn civil_from_days(days: i64) -> (i64, u8, u8) {
     let z: i64 = days + DAYS_TO_EPOCH;
-    let era: i64 = z.div_euclid(DAYS_PER_ERA);
-    let doe: i64 = z.rem_euclid(DAYS_PER_ERA); // day of era, [0, 146096]
-    let yoe: i64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // year of era, [0, 399]
-    let doy: i64 = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of March-based year, [0, 365]
-    let mp: i64 = (5 * doy + 2) / 153; // March-based month, [0, 11]
+    /*
+    The era, and the day of it, [0, 146096]. From 0000-03-01 on, which is
+    every date the unsigned timestamps hold, `z` is not negative and the
+    plain unsigned division does; only earlier days need the floor.
+    */
+    let (era, doe): (i64, u32) = if z >= 0 {
+        ((z as u64 / DAYS_PER_ERA as u64) as i64, (z as u64 % DAYS_PER_ERA as u64) as u32)
+    } else {
+        (z.div_euclid(DAYS_PER_ERA), z.rem_euclid(DAYS_PER_ERA) as u32)
+    };
+    // the rest is counted within one era: small numbers, none negative
+    let yoe: u32 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // year of era, [0, 399]
+    let doy: u32 = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of March-based year, [0, 365]
+    let mp: u32 = (5 * doy + 2) / 153; // March-based month, [0, 11]
     let day: u8 = (doy - (153 * mp + 2) / 5 + 1) as u8;
     let month: u8 = (if mp < 10 { mp + 3 } else { mp - 9 }) as u8;
-    let year: i64 = era * YEARS_PER_ERA + yoe + (month <= 2) as i64;
+    let year: i64 = era * YEARS_PER_ERA + yoe as i64 + (month <= 2) as i64;
     (year, month, day)
 }
 
