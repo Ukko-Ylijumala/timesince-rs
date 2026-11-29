@@ -276,6 +276,10 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- 0.3.6: `FULL` writes what it says
+    - `DurationFormat::skip_zero`: a unit that is zero is left out wherever it stands (`1h5s`), not only at the end as `trim` has it
+    - `FULL` sets it: `1h5s` where it wrote `1h0m5s`, as `nft` writes a timeout
+    - one copy of the calendar arithmetic: `year_month_day_h_m_s` and `days_in_month` run on `CivilTime`'s
 - 0.3.5: Time for people, both ways
     - `CivilTime`: calendar time in UTC or at a `UtcOffset`, before 1970 too, from and to seconds, parts and text (`parse`: ISO 8601 / RFC 3339)
     - `DateFormat`: date and time layouts as `const`s (`DATE_TIME`, `DATE`, `TIME`, `RFC3339`, `COMPACT`), with a fraction of the second and the offset
