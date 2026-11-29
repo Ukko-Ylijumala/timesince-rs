@@ -40,7 +40,7 @@ const SECS_PER_DAY: i64 = 86_400;
 const NANOS_PER_SEC: u32 = 1_000_000_000;
 const MONTHS: u8 = 12;
 
-/* Calendar arithmetic, as in the crate's `civil_from_days()` */
+/* Calendar arithmetic in `civil_from_days()` and `days_from_civil()` */
 /// Days from 0000-03-01, where the proleptic Gregorian eras start, to 1970-01-01.
 const DAYS_TO_EPOCH: i64 = 719_468;
 /// Days in a 400-year Gregorian era, and the years in one.
@@ -678,10 +678,9 @@ fn write_offset(offset: UtcOffset, style: OffsetStyle, out: &mut impl Write) -> 
 (year, month, day) of a day count from 1970-01-01, days before it too.
 Howard Hinnant's `civil_from_days()` (<https://howardhinnant.github.io/date_algorithms.html>):
 400-year eras of years that start on March 1st, which puts the leap day at
-the end of the year. The crate's unsigned one is this without the floor
-divisions.
+the end of the year.
 */
-const fn civil_from_days(days: i64) -> (i64, u8, u8) {
+pub(crate) const fn civil_from_days(days: i64) -> (i64, u8, u8) {
     let z: i64 = days + DAYS_TO_EPOCH;
     let era: i64 = z.div_euclid(DAYS_PER_ERA);
     let doe: i64 = z.rem_euclid(DAYS_PER_ERA); // day of era, [0, 146096]
@@ -710,8 +709,8 @@ const fn is_leap_year(year: i64) -> bool {
     year % 4 == 0 && (year % 100 != 0 || year % 400 == 0)
 }
 
-/// The days of a month, 1 to 12, in a year.
-const fn days_in_month(year: i64, month: u8) -> u8 {
+/// The days of a month, 1 to 12, in a year; 31 for a month that is none.
+pub(crate) const fn days_in_month(year: i64, month: u8) -> u8 {
     match month {
         2 if is_leap_year(year) => 29,
         2 => 28,

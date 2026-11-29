@@ -60,11 +60,6 @@ const EPOCH: SystemTime = SystemTime::UNIX_EPOCH;
 const SECONDS_IN_DAY: u64 = 86400;
 const SECONDS_IN_HOUR: u64 = 3600;
 
-/* Calendar arithmetic in `civil_from_days()` */
-/// Days from 0000-03-01, where the proleptic Gregorian eras start, to 1970-01-01.
-const DAYS_FROM_0000_03_01_TO_EPOCH: u64 = 719_468;
-/// Days in a 400-year Gregorian era.
-const DAYS_IN_ERA: u64 = 146_097;
 /// Last second (4294967295-12-31 23:59:59) whose year still fits in a `u32`.
 const MAX_CALENDAR_SECS: u64 = 135_536_014_634_284_799;
 
@@ -852,53 +847,21 @@ UNIX epoch. Takes leap years into account. Times past the end of year
 */
 pub fn year_month_day_h_m_s(seconds: u64) -> (u32, u32, u32, u32, u32, u32) {
     let seconds: u64 = seconds.min(MAX_CALENDAR_SECS);
-    let (year, month, day) = civil_from_days(seconds / SECONDS_IN_DAY);
+    // the cap keeps the days well inside an i64 and the year inside a u32
+    let (year, month, day) = civil::civil_from_days((seconds / SECONDS_IN_DAY) as i64);
     let leftover: u64 = seconds % SECONDS_IN_DAY;
     let hour: u32 = (leftover / SECONDS_IN_HOUR) as u32;
     let minute: u32 = (leftover % SECONDS_IN_HOUR / 60) as u32;
-    (year, month, day, hour, minute, (leftover % 60) as u32)
-}
-
-/**
-(year, month, day) of a day count since 1970-01-01, in constant time. This is
-Howard Hinnant's `civil_from_days()` (<https://howardhinnant.github.io/date_algorithms.html>)
-for non-negative days: it counts in 400-year eras of years that start on March 1st,
-which moves the leap day to the end of the year.
-*/
-fn civil_from_days(days: u64) -> (u32, u32, u32) {
-    let z: u64 = days + DAYS_FROM_0000_03_01_TO_EPOCH;
-    let era: u64 = z / DAYS_IN_ERA;
-    let doe: u64 = z % DAYS_IN_ERA; // day of era, [0, 146096]
-    let yoe: u64 = (doe - doe / 1460 + doe / 36524 - doe / 146096) / 365; // year of era, [0, 399]
-    let doy: u64 = doe - (365 * yoe + yoe / 4 - yoe / 100); // day of March-based year, [0, 365]
-    let mp: u64 = (5 * doy + 2) / 153; // March-based month, [0, 11]
-    let day: u32 = (doy - (153 * mp + 2) / 5 + 1) as u32;
-    let month: u32 = (if mp < 10 { mp + 3 } else { mp - 9 }) as u32;
-    let year: u64 = era * 400 + yoe + u64::from(month <= 2);
-    (year as u32, month, day)
-}
-
-/// Check if a given year is a leap year.
-#[inline]
-fn is_leap_year(year: u32) -> bool {
-    year.is_multiple_of(4) && (!year.is_multiple_of(100) || year.is_multiple_of(400))
+    (year as u32, u32::from(month), u32::from(day), hour, minute, (leftover % 60) as u32)
 }
 
 /// Get the number of days in a month, taking leap years into account.
 /// `month` is 1-based; values outside 1..=12 return 31.
 #[inline]
 pub fn days_in_month(year: u32, month: u32) -> u32 {
-    match month {
-        2 => {
-            if is_leap_year(year) {
-                29
-            } else {
-                28
-            }
-        }
-        4 | 6 | 9 | 11 => 30,
-        _ => 31,
-    }
+    // a month past a u8 is no month: 0 is none either, and not 258 read as February
+    let month: u8 = u8::try_from(month).unwrap_or(0);
+    u32::from(civil::days_in_month(i64::from(year), month))
 }
 
 /* ######################################################################### */
@@ -1154,7 +1117,8 @@ mod tests {
     fn test_civil_from_days_walk() {
         let (mut y, mut m, mut d): (u32, u32, u32) = (1970, 1, 1);
         for days in 0..3_000_000u64 {
-            assert_eq!(civil_from_days(days), (y, m, d), "Mismatch at day {days}");
+            let (year, month, day, ..) = year_month_day_h_m_s(days * SECONDS_IN_DAY);
+            assert_eq!((year, month, day), (y, m, d), "Mismatch at day {days}");
             d += 1;
             if d > days_in_month(y, m) {
                 (m, d) = (m + 1, 1);
