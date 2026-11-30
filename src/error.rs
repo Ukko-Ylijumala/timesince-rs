@@ -21,6 +21,8 @@ pub enum ParseError {
     OutOfRange,
     /// A duration's number with a unit this layout does not know.
     UnknownUnit,
+    /// No time at all, where there must be some (a timeout, an interval).
+    Zero,
 }
 
 impl Display for ParseError {
@@ -30,6 +32,7 @@ impl Display for ParseError {
             ParseError::Syntax => "not a date, a time or a duration as they are written",
             ParseError::OutOfRange => "no such date or time, or too large",
             ParseError::UnknownUnit => "unknown unit",
+            ParseError::Zero => "must be more than no time at all",
         })
     }
 }

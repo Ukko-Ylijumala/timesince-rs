@@ -214,6 +214,10 @@ assert_eq!(UPTIME.parse("1h30m"), Ok(Duration::from_secs(5400)));
 assert_eq!(UPTIME.parse("1.5 hours"), Ok(Duration::from_secs(5400)));
 assert_eq!(UPTIME.parse("90"), Ok(Duration::from_secs(90)));
 assert_eq!(DurationFormat::AGO.parse("25 min ago"), Ok(Duration::from_secs(1500)));
+
+// for a command line: zero is refused, and a timer's resolution kept
+assert_eq!(UPTIME.parse_positive("0"), Err(timesince::ParseError::Zero));
+assert_eq!(UPTIME.parse_stepped("0.0004", Duration::from_millis(1)), Ok(Duration::from_millis(1)));
 ```
 
 A layout sets how many units are shown (`units`), the smallest and the largest of them, their labels, whether the lower ones are padded (`3m05s`), whether zeros at the end are left out (`trim`) or a zero unit anywhere (`skip_zero`: `1h5s`), what stands between number and label and between units, a suffix, and a text for anything shorter than the smallest unit (`under`).
@@ -276,6 +280,9 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- 0.3.7: durations from a command line
+    - `DurationFormat::parse_positive`: `parse` that refuses no time at all, with the new `ParseError::Zero`
+    - `DurationFormat::parse_stepped`: the same, rounded to a timer's resolution and never less than one step
 - 0.3.6: `FULL` writes what it says
     - `DurationFormat::skip_zero`: a unit that is zero is left out wherever it stands (`1h5s`), not only at the end as `trim` has it
     - `FULL` sets it: `1h5s` where it wrote `1h0m5s`, as `nft` writes a timeout

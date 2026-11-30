@@ -509,8 +509,61 @@ impl DurationFormat {
                 .ok_or(ParseError::OutOfRange)?;
         }
 
-        let secs: u64 = u64::try_from(total / NANOS_PER_SEC).map_err(|_| ParseError::OutOfRange)?;
-        Ok(Duration::new(secs, (total % NANOS_PER_SEC) as u32))
+        duration_of(total)
+    }
+
+    /**
+    [parse](Self::parse) for a time there must be some of: a timeout, an
+    interval, a delay. Made for a command line, where `0` (or the
+    layout's [under](Self::under) text) would be a socket that never
+    waits or a ticker that never rests.
+
+    # Errors
+    [`ParseError::Zero`] for no time at all, and those of
+    [parse](Self::parse).
+
+    ```
+    use std::time::Duration;
+    use timesince::{DurationFormat, ParseError};
+    const F: DurationFormat = DurationFormat::COMPACT;
+    assert_eq!(F.parse_positive("0.5"), Ok(Duration::from_millis(500)));
+    assert_eq!(F.parse_positive("0"), Err(ParseError::Zero));
+    ```
+    */
+    pub fn parse_positive(&self, text: &str) -> Result<Duration, ParseError> {
+        match self.parse(text)? {
+            Duration::ZERO => Err(ParseError::Zero),
+            d => Ok(d),
+        }
+    }
+
+    /**
+    [parse_positive](Self::parse_positive), rounded to the nearest whole
+    number of `step`s and never less than one: what a timer of that
+    resolution can keep. A text too small to round to a step is one step,
+    not none. A `step` of zero rounds nothing.
+
+    # Errors
+    As [parse_positive](Self::parse_positive).
+
+    ```
+    use std::time::Duration;
+    use timesince::DurationFormat;
+    const MS: Duration = Duration::from_millis(1);
+    const F: DurationFormat = DurationFormat::COMPACT;
+    assert_eq!(F.parse_stepped("0.2504", MS), Ok(Duration::from_millis(250)));
+    assert_eq!(F.parse_stepped("0.0001", MS), Ok(MS));
+    assert_eq!(F.parse_stepped("1m30", MS), Ok(Duration::from_secs(90)));
+    ```
+    */
+    pub fn parse_stepped(&self, text: &str, step: Duration) -> Result<Duration, ParseError> {
+        let d: Duration = self.parse_positive(text)?;
+        let step: u128 = step.as_nanos();
+        if step == 0 {
+            return Ok(d);
+        }
+        let steps: u128 = d.as_nanos().checked_add(step / 2).ok_or(ParseError::OutOfRange)? / step;
+        duration_of(steps.max(1).checked_mul(step).ok_or(ParseError::OutOfRange)?)
     }
 
     /// The unit a label names: by this layout's labels first, then by [ALIASES].
@@ -525,6 +578,12 @@ impl DurationFormat {
         })
         .map(|idx| UNITS[idx])
     }
+}
+
+/// So many nanoseconds as a [Duration], when it holds them.
+fn duration_of(nanos: u128) -> Result<Duration, ParseError> {
+    let secs: u64 = u64::try_from(nanos / NANOS_PER_SEC).map_err(|_| ParseError::OutOfRange)?;
+    Ok(Duration::new(secs, (nanos % NANOS_PER_SEC) as u32))
 }
 
 /// A number of a unit, as it is written (`90`, `1.5`, `.25`), in nanoseconds.
@@ -788,6 +847,30 @@ mod tests {
         let own = f.label(Unit::Minutes, "'").label(Unit::Seconds, "\"");
         assert_eq!(own.parse("3'05\""), Ok(Duration::from_secs(185)));
         assert_eq!(own.parse("3m05s"), Ok(Duration::from_secs(185)));
+    }
+
+    #[test]
+    fn parse_for_a_command_line() {
+        const MS: Duration = Duration::from_millis(1);
+        let f = DurationFormat::COMPACT;
+        assert_eq!(f.parse_positive("90"), Ok(Duration::from_secs(90)));
+        for text in ["0", "0.0", "0s", "0h0m"] {
+            assert_eq!(f.parse_positive(text), Err(ParseError::Zero), "Failed: '{text}'");
+            assert_eq!(f.parse_stepped(text, MS), Err(ParseError::Zero), "Failed: '{text}'");
+        }
+        // the text for no time is no time
+        assert_eq!(DurationFormat::AGO.under("now").parse_positive("now"), Err(ParseError::Zero));
+        assert!(f.parse_positive("-1").is_err());
+        // to the nearest step, halves up, never none
+        assert_eq!(f.parse_stepped("1.5", MS), Ok(Duration::from_millis(1500)));
+        assert_eq!(f.parse_stepped("0.0014", MS), Ok(MS));
+        assert_eq!(f.parse_stepped("0.0015", MS), Ok(2 * MS));
+        assert_eq!(f.parse_stepped("0.000000001", MS), Ok(MS));
+        assert_eq!(f.parse_stepped("7", Duration::from_secs(5)), Ok(Duration::from_secs(5)));
+        assert_eq!(f.parse_stepped("8", Duration::from_secs(5)), Ok(Duration::from_secs(10)));
+        assert_eq!(f.parse_stepped("0.3", Duration::ZERO), Ok(Duration::from_millis(300)));
+        // a step that does not fit after rounding up
+        assert_eq!(f.parse_stepped("18446744073709551615", Duration::from_secs(2)), Err(ParseError::OutOfRange));
     }
 
     #[test]
