@@ -281,6 +281,8 @@ Contributions are welcome! Please feel free to submit a Pull Request.
 
 ## Version History
 
+- 0.3.8: the wall clock as a count
+    - `millis_since_epoch()` and `micros_since_epoch()`: a bare `u64` beside `SecondsSinceEpoch::now()`
 - 0.3.7: durations from a command line
     - `DurationFormat::parse_positive`: `parse` that refuses no time at all, with the new `ParseError::Zero`
     - `DurationFormat::parse_stepped`: the same, rounded to a timer's resolution and never less than one step
