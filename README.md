@@ -11,6 +11,7 @@ The main motivation for this struct is to halve the storage size needed for stor
 - **With sub-second Precision**: `TimeSinceEpoch`
 - **Conversions**: Multiple conversions implemented to/from standard Rust time types and numeric formats
 - **Time deltas**: `since()` returns the elapsed time as a `Duration`; `Duration`s and plain seconds can be added to and subtracted from timestamps
+- **Plain counts**: `SecondsSinceEpoch::now()`, `millis_since_epoch()` and `micros_since_epoch()` are the wall clock as a bare `u64`, `time_since_epoch()` as a `Duration`
 - **Calendar Aware**: Leap years are taken into account
 - **Calendar time**: `CivilTime` is a moment as a calendar reads it, in UTC or at a `UtcOffset`, before 1970 too; from and to seconds since the epoch, its parts, or a text (`parse`: ISO 8601 / RFC 3339)
 - **Date layouts**: `DateFormat`, one way of writing a date and a time, built in a `const`: `2009-12-31 15:20:31`, `15:20:31.123`, `2009-12-31T17:20:31+02:00`, `2009-12-31-152031`

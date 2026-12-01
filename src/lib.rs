@@ -765,6 +765,26 @@ pub fn time_since_epoch() -> Duration {
     since_epoch(SystemTime::now())
 }
 
+/**
+The wall clock in whole milliseconds since the UNIX epoch, as a plain
+`u64`: the "now" of a wire protocol or a JavaScript `Date`. Zero if the
+clock is set before the epoch.
+*/
+#[inline]
+pub fn millis_since_epoch() -> u64 {
+    u64::try_from(time_since_epoch().as_millis()).unwrap_or(u64::MAX)
+}
+
+/**
+The wall clock in whole microseconds since the UNIX epoch, as a plain
+`u64`: the stamp of a journal line or a market tape. Zero if the clock
+is set before the epoch.
+*/
+#[inline]
+pub fn micros_since_epoch() -> u64 {
+    u64::try_from(time_since_epoch().as_micros()).unwrap_or(u64::MAX)
+}
+
 /// `Duration` from the UNIX epoch to `t`; zero for times before the epoch.
 #[inline]
 fn since_epoch(t: SystemTime) -> Duration {
@@ -934,6 +954,15 @@ mod tests {
         let now: u64 = SecondsSinceEpoch::now();
         let after: u64 = seconds_since_epoch();
         assert!((before..=after).contains(&now), "{now} not in {before}..={after}");
+    }
+
+    #[test]
+    fn test_plain_counts() {
+        let before: Duration = time_since_epoch();
+        let (millis, micros): (u64, u64) = (millis_since_epoch(), micros_since_epoch());
+        let after: Duration = time_since_epoch();
+        assert!((before.as_millis()..=after.as_millis()).contains(&u128::from(millis)), "{millis}");
+        assert!((before.as_micros()..=after.as_micros()).contains(&u128::from(micros)), "{micros}");
     }
 
     #[test]
